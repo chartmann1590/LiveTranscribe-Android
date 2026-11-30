@@ -4,6 +4,11 @@ import com.charles.livecaptionn.speech.RecognitionStatus
 
 data class OverlayUiState(
     val originalText: String = "",
+    /** Stable prefix of the in-progress partial (original language), rendered solid. */
+    val liveStableText: String = "",
+    /** Still-changing tail of the in-progress partial, rendered dimmed in a
+     * fixed-height slot so it never reflows the committed caption body. */
+    val liveUnstableText: String = "",
     val translatedText: String = "",
     val transcriptText: String = "",
     val status: RecognitionStatus = RecognitionStatus.IDLE,

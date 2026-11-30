@@ -2,6 +2,7 @@ package com.charles.livecaptionn
 
 import com.charles.livecaptionn.service.CaptionRuntimeLine
 import com.charles.livecaptionn.service.CaptionRuntimeState
+import com.charles.livecaptionn.service.appendTranscriptTranslation
 import com.charles.livecaptionn.service.applyTranslationResult
 import com.charles.livecaptionn.service.overlayTranscriptText
 import com.charles.livecaptionn.service.recordTranscriptResult
@@ -203,8 +204,11 @@ class ServiceTransformsTest {
         assertEquals(1L, applied.lastAppliedLiveLineId)
         assertEquals(3L, applied.lines.single().id)
         assertEquals("", applied.lines.single().translatedText)
+        // The overlay body shows only committed line translations; a live
+        // preview is rendered separately in the fixed-height live slot and
+        // must NOT appear in (or reflow) the body.
         assertEquals(
-            "Hello",
+            "",
             overlayTranscriptText(
                 CaptionRuntimeState(
                     originalText = "привет как дела",
@@ -293,9 +297,29 @@ class ServiceTransformsTest {
     }
 
     @Test
-    fun overlayTranscriptText_showsLivePartialOnly() {
+    fun overlayTranscriptText_livePreviewIsNotPartOfBody() {
+        // A live (uncommitted) preview alone renders an empty body — the live
+        // line lives in its own fixed-height slot, never in the scrolling body.
         val state = CaptionRuntimeState(translatedText = "xin chao")
-        assertEquals("xin chao", overlayTranscriptText(state))
+        assertEquals("", overlayTranscriptText(state))
+    }
+
+    // ── appendTranscriptTranslation ──
+
+    @Test
+    fun appendTranscriptTranslation_appendsSentencesInOrder() {
+        val lines = listOf(CaptionRuntimeLine(id = 1L, originalText = "hola. adios.", isFinal = true))
+        val after1 = appendTranscriptTranslation(lines, 1L, "Hello.")
+        assertEquals("Hello.", after1.single().translatedText)
+        val after2 = appendTranscriptTranslation(after1, 1L, "Goodbye.")
+        assertEquals("Hello. Goodbye.", after2.single().translatedText)
+    }
+
+    @Test
+    fun appendTranscriptTranslation_unknownLineOrBlank_isUnchanged() {
+        val lines = listOf(CaptionRuntimeLine(id = 1L, originalText = "hola", isFinal = true))
+        assertEquals(lines, appendTranscriptTranslation(lines, 99L, "Hello"))
+        assertEquals(lines, appendTranscriptTranslation(lines, 1L, "   "))
     }
 
     @Test

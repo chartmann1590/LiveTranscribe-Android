@@ -6,7 +6,10 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -44,6 +47,7 @@ class OverlayController(
     private var translatedText: TextView? = null
     private var transcriptText: TextView? = null
     private var body: ScrollView? = null
+    private var liveText: TextView? = null
     private var pauseButton: ImageButton? = null
     private var minButton: ImageButton? = null
     private var closeButton: ImageButton? = null
@@ -193,9 +197,28 @@ class OverlayController(
             isVerticalScrollBarEnabled = true
         }
 
+        // Live (in-progress) line: a FIXED-HEIGHT slot under the scrolling
+        // body. Its height is reserved whether or not it currently shows
+        // text, so the committed body above it never shifts when the live
+        // line appears, grows, or clears — the "jumping text" fix.
+        liveText = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            text = ""
+            setLineSpacing(dp(3).toFloat(), 1.1f)
+            setPadding(0, dp(2), 0, dp(2))
+            maxLines = LIVE_LINE_LINES
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.INVISIBLE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
         container.addView(header)
         container.addView(origContainer)
         container.addView(body)
+        container.addView(liveText)
 
         frame.addView(container)
 
@@ -259,10 +282,18 @@ class OverlayController(
         val display = computeOverlayTextDisplay(ui)
 
         if (display.showOriginal) {
-            originalText?.setTextColor(Color.argb(190, textR, textG, textB))
             originalText?.typeface = Typeface.create(font.typeface, Typeface.ITALIC)
-            originalText?.text = display.originalText
             originalText?.textSize = display.originalTextSizeSp
+            // Stabilized rendering: stable prefix solid, unstable tail
+            // dimmed — and a fixed height so the original line growing or
+            // shrinking never pushes the caption body around.
+            originalText?.text = spannedStableUnstable(
+                stable = display.originalStableText,
+                unstable = display.originalUnstableText,
+                red = textR, green = textG, blue = textB,
+                stableAlpha = 190, unstableAlpha = 85
+            )
+            originalText?.let { setFixedLineHeight(it, display.originalTextSizeSp, LIVE_LINE_LINES) }
             dividerView?.setBackgroundColor(Color.argb(45, textR, textG, textB))
             originalContainer?.visibility = if (ui.minimized) View.GONE else View.VISIBLE
         } else {
@@ -275,6 +306,23 @@ class OverlayController(
         translatedText?.textSize = display.translatedTextSizeSp
         translatedText?.visibility = View.VISIBLE
         body?.visibility = if (ui.minimized) View.GONE else View.VISIBLE
+
+        // Live slot: fixed height is ALWAYS reserved (even while INVISIBLE)
+        // so nothing reflows when it appears or clears.
+        liveText?.typeface = font.typeface
+        liveText?.textSize = display.translatedTextSizeSp
+        liveText?.let { setFixedLineHeight(it, display.translatedTextSizeSp, LIVE_LINE_LINES) }
+        if (display.showLiveLine && !ui.minimized) {
+            liveText?.text = spannedStableUnstable(
+                stable = display.liveStableText,
+                unstable = display.liveUnstableText,
+                red = textR, green = textG, blue = textB,
+                stableAlpha = 255, unstableAlpha = 110
+            )
+            liveText?.visibility = View.VISIBLE
+        } else {
+            liveText?.visibility = View.INVISIBLE
+        }
         pauseButton?.setImageResource(
             if (ui.status == RecognitionStatus.PAUSED) android.R.drawable.ic_media_play
             else android.R.drawable.ic_media_pause
@@ -303,6 +351,7 @@ class OverlayController(
         translatedText = null
         transcriptText = null
         body = null
+        liveText = null
         pauseButton = null
         minButton = null
         closeButton = null
@@ -311,6 +360,48 @@ class OverlayController(
     // ── Helpers ──
 
     private fun dp(value: Int): Int = (value * density).roundToInt()
+
+    /**
+     * Build text with the stable prefix at [stableAlpha] and the unstable
+     * tail at [unstableAlpha] (dimmed), so the reader's eye rests on the part
+     * that is no longer changing.
+     */
+    private fun spannedStableUnstable(
+        stable: String,
+        unstable: String,
+        red: Int, green: Int, blue: Int,
+        stableAlpha: Int, unstableAlpha: Int
+    ): CharSequence {
+        val full = listOf(stable, unstable).filter { it.isNotEmpty() }.joinToString(" ")
+        if (full.isEmpty()) return ""
+        val builder = SpannableStringBuilder(full)
+        val stableLen = stable.length
+        if (stableLen > 0) {
+            builder.setSpan(
+                ForegroundColorSpan(Color.argb(stableAlpha, red, green, blue)),
+                0, stableLen, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        if (unstable.isNotEmpty()) {
+            val start = if (stableLen > 0) stableLen + 1 else 0
+            builder.setSpan(
+                ForegroundColorSpan(Color.argb(unstableAlpha, red, green, blue)),
+                start, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return builder
+    }
+
+    /** Pin [view] to exactly [lines] lines of its current text size. */
+    private fun setFixedLineHeight(view: TextView, textSizeSp: Float, lines: Int) {
+        val target = (textSizeSp * density * LINE_HEIGHT_FACTOR * lines).roundToInt()
+        val lp = view.layoutParams ?: return
+        if (lp.height != target) {
+            lp.height = target
+            view.layoutParams = lp
+        }
+        view.maxLines = lines
+    }
 
     private fun makeButton(resId: Int, contentDesc: String, onClick: () -> Unit) = ImageButton(context).apply {
         setImageResource(resId)
@@ -322,6 +413,14 @@ class OverlayController(
             setMargins(dp(2), 0, dp(2), 0)
         }
         setOnClickListener { onClick() }
+    }
+
+    companion object {
+        /** Lines reserved in the fixed-height live/original slots. */
+        private const val LIVE_LINE_LINES = 2
+
+        /** Approx line height as a multiple of text size (matches the 1.1 line spacing + padding). */
+        private const val LINE_HEIGHT_FACTOR = 1.35f
     }
 
     // ── Drag-to-move (touch on header) ──

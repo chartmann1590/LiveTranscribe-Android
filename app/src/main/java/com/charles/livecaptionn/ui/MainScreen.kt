@@ -36,7 +36,10 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import com.charles.livecaptionn.compatibility.CompatibilityTier
 import com.charles.livecaptionn.compatibility.DeviceSpecs
 import androidx.compose.material.icons.filled.Error
@@ -519,20 +522,49 @@ private fun CaptionControlCard(
             Spacer(Modifier.height(12.dp))
 
             if (isRunning && ui.runtime.originalText.isNotBlank()) {
-                Text(
-                    text = ui.runtime.originalText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
-                )
-                if (ui.runtime.translatedText.isNotBlank()) {
-                    Text(
-                        text = ui.runtime.translatedText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2
-                    )
+                // Fixed-height live area: the slot never grows or shrinks, so
+                // the controls below it stay put while speech is in progress.
+                // The live line renders its stable prefix solid and the
+                // still-changing tail dimmed; the translation line only ever
+                // shows committed, complete-sentence translations.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(72.dp)
+                ) {
+                    Column {
+                        val stable = ui.runtime.liveStableText
+                        val unstable = ui.runtime.liveUnstableText
+                        val variantColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        val liveAnnotated = buildAnnotatedString {
+                            if (stable.isEmpty() && unstable.isEmpty()) {
+                                append(ui.runtime.originalText)
+                            } else {
+                                append(stable)
+                                if (unstable.isNotEmpty()) {
+                                    if (stable.isNotEmpty()) append(" ")
+                                    withStyle(SpanStyle(color = variantColor.copy(alpha = 0.45f))) {
+                                        append(unstable)
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = liveAnnotated,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                        if (ui.runtime.translatedText.isNotBlank()) {
+                            Text(
+                                text = ui.runtime.translatedText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
             }
