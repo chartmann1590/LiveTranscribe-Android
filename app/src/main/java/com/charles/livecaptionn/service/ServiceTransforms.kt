@@ -107,6 +107,33 @@ internal fun updateTranscriptTranslation(
 }
 
 /**
+ * Append a completed sentence translation to a transcript line.
+ *
+ * Sentence-level translation (see [SentenceTranslationPipeline]) delivers a
+ * line's translation in several ordered pieces — one per completed sentence —
+ * so pieces are appended with a single-space separator instead of replacing
+ * whatever the line already shows. Unknown line ids leave [lines] unchanged.
+ */
+internal fun appendTranscriptTranslation(
+    lines: List<CaptionRuntimeLine>,
+    lineId: Long,
+    translatedSentence: String
+): List<CaptionRuntimeLine> {
+    val clean = translatedSentence.trim()
+    if (clean.isEmpty()) return lines
+    val existingIndex = lines.indexOfFirst { it.id == lineId }
+    if (existingIndex < 0) return lines
+    return lines.mapIndexed { index, line ->
+        if (index != existingIndex) line
+        else line.copy(
+            translatedText = listOf(line.translatedText.trim(), clean)
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+        )
+    }
+}
+
+/**
  * Result of applying a completed translation snapshot to the current transcript
  * state, including updated scroll-back lines and live preview state.
  */
@@ -174,19 +201,18 @@ internal fun applyTranslationResult(
 }
 
 /**
- * Build the scrolling overlay body text. Shows only translated lines;
- * untranslated lines are hidden so the user doesn't see both raw source
- * and translation stacked together.
+ * Build the scrolling overlay body text. Shows only *committed* translated
+ * lines — translations of complete sentences (see
+ * [SentenceTranslationPipeline]).
+ *
+ * The in-progress live line is deliberately NOT part of this body: it is
+ * rendered separately, in a fixed-height slot, from the stabilized original
+ * text. Appending a constantly-rewritten live translation here was the main
+ * cause of the caption text "jumping around" (Nov 30 2026 review) — every
+ * partial revision reflowed the whole scrolling body.
  */
 internal fun overlayTranscriptText(runtime: CaptionRuntimeState): String {
     val rendered = runtime.transcriptLines
         .mapNotNull { it.translatedText.trim().takeIf { t -> t.isNotBlank() } }
-    val historyText = if (rendered.isNotEmpty()) rendered.joinToString("\n") else ""
-    val livePartial = runtime.translatedText.trim()
-    return when {
-        historyText.isBlank() -> livePartial
-        livePartial.isBlank() -> historyText
-        historyText.endsWith(livePartial) -> historyText
-        else -> "$historyText\n$livePartial"
-    }
+    return rendered.joinToString("\n")
 }

@@ -42,12 +42,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -64,17 +64,33 @@ class CaptionForegroundService : Service() {
     private var overlayController: OverlayController? = null
     private var paused = false
     private var failureMessage: String? = null
-    private var bufferedText = ""
     private val lineIdCounter = java.util.concurrent.atomic.AtomicLong(0)
-    @Volatile
-    private var bufferedLineId: Long = NO_LINE_ID
-    @Volatile
-    private var lastAppliedLiveLineId: Long = NO_LINE_ID
-    private var lastTranslatedPartialId: Long = NO_LINE_ID
-    private var lastTranslatedPartialText: String = ""
-    private val pendingFinalTranslations = ConcurrentLinkedQueue<TranslationRequest>()
 
-    /** Conflated signal waking the translation loop whenever partials or finals arrive. */
+    /** Splits the live partial into a stable prefix + dimmed tail for display. */
+    private val liveStabilizer = LiveLineStabilizer()
+
+    /**
+     * Stabilizer key for the current utterance. NOTE: transcript line ids
+     * cannot serve as this key — recordTranscriptResultWithId assigns a fresh
+     * line id to every distinct partial of the same open line. This counter
+     * only advances when a final commits, so all partials of one utterance
+     * share a key and the stabilizer can actually accumulate stability.
+     */
+    private var currentUtteranceId: Long = 0L
+
+    /** Segments finalized text into complete sentences before translation. */
+    private val sentencePipeline = SentenceTranslationPipeline()
+
+    private val pendingFinalTranslations = ConcurrentLinkedQueue<FinalizedInput>()
+
+    @Volatile
+    private var lastFinalLineId: Long = NO_LINE_ID
+
+    /** When the currently held sentence fragment became pending (elapsedRealtime), 0 = none. */
+    @Volatile
+    private var fragmentPendingSinceMs: Long = 0L
+
+    /** Conflated signal waking the translation loop whenever finals arrive. */
     private val translateSignals = Channel<Unit>(Channel.CONFLATED)
 
     private var currentAudioSource = AudioSource.MIC
@@ -244,50 +260,45 @@ class CaptionForegroundService : Service() {
                 }
             }
 
+            // Translation loop: ONLY finalized text is translated, and only
+            // as complete sentences (SentenceTranslationPipeline). Partials
+            // never reach the translator — they only drive the stabilized
+            // live-line display — so the committed captions neither jump nor
+            // come out as mistranslated fragments.
             launch(Dispatchers.IO) {
-                var hasTranslatedPartial = false
-                var lastPartialTranslateAtMs = 0L
                 while (true) {
-                    translateSignals.receive()
+                    // Tick on a cadence (not just on signals) so a held
+                    // fragment can be pause-flushed while speech is silent.
+                    withTimeoutOrNull(FRAGMENT_TICK_MS) { translateSignals.receive() }
                     while (true) {
                         val final = pendingFinalTranslations.poll()
                         if (final != null) {
-                            translateSnapshot(final)
+                            lastFinalLineId = final.lineId
+                            val requests = sentencePipeline.onSpeechResult(
+                                text = final.text,
+                                isFinal = true,
+                                lineId = final.lineId
+                            )
+                            fragmentPendingSinceMs =
+                                if (sentencePipeline.pendingFragment().isBlank()) 0L
+                                else SystemClock.elapsedRealtime()
+                            for (req in requests) translateSentence(req, updateRuntime = true)
                             continue
                         }
-                        val hasPartial = synchronized(this@CaptionForegroundService) {
-                            bufferedText.isNotBlank() &&
-                                (bufferedLineId != lastTranslatedPartialId || bufferedText != lastTranslatedPartialText)
-                        }
-                        if (!hasPartial) break
-                        val waitMs = if (!hasTranslatedPartial) {
-                            0L
-                        } else {
-                            (PARTIAL_THROTTLE_MS - (SystemClock.elapsedRealtime() - lastPartialTranslateAtMs))
-                                .coerceAtLeast(0L)
-                        }
-                        if (waitMs > 0L) delay(waitMs)
-                        val urgentFinal = pendingFinalTranslations.poll()
-                        if (urgentFinal != null) {
-                            translateSnapshot(urgentFinal)
+                        // Pause-flush: a fragment held for
+                        // FRAGMENT_FLUSH_DELAY_MS with no new finalized text
+                        // is translated as-is, so captions never stall waiting
+                        // for punctuation that may never come (Vosk).
+                        val pending = sentencePipeline.pendingFragment()
+                        if (pending.isNotBlank() && fragmentPendingSinceMs != 0L &&
+                            SystemClock.elapsedRealtime() - fragmentPendingSinceMs >= FRAGMENT_FLUSH_DELAY_MS
+                        ) {
+                            val requests = sentencePipeline.onFlush(lastFinalLineId)
+                            fragmentPendingSinceMs = 0L
+                            for (req in requests) translateSentence(req, updateRuntime = true)
                             continue
                         }
-                        val partial = synchronized(this@CaptionForegroundService) {
-                            if (bufferedText.isBlank() ||
-                                (bufferedLineId == lastTranslatedPartialId && bufferedText == lastTranslatedPartialText)
-                            ) {
-                                null
-                            } else {
-                                val req = TranslationRequest(bufferedText, bufferedLineId, false)
-                                lastTranslatedPartialId = bufferedLineId
-                                lastTranslatedPartialText = bufferedText
-                                bufferedText = ""
-                                req
-                            }
-                        } ?: break
-                        hasTranslatedPartial = true
-                        lastPartialTranslateAtMs = SystemClock.elapsedRealtime()
-                        translateSnapshot(partial)
+                        break
                     }
                 }
             }
@@ -297,6 +308,16 @@ class CaptionForegroundService : Service() {
                 if (transcript.isNotBlank()) {
                     Log.d("CaptionService", "onSpeechResult final=${result.isFinal} text='$transcript'")
                     val candidateId = lineIdCounter.incrementAndGet()
+                    // Stabilizer work happens OUTSIDE the StateFlow update
+                    // lambda (which may re-run under contention).
+                    val stab = if (result.isFinal) {
+                        liveStabilizer.onFinal(currentUtteranceId, transcript)
+                        null
+                    } else {
+                        // Partials only update the stabilized live line.
+                        // They are NEVER queued for translation.
+                        liveStabilizer.onPartial(currentUtteranceId, transcript)
+                    }
                     var committedLineId = NO_LINE_ID
                     app.container.runtimeStore.update {
                         val recorded = recordTranscriptResultWithId(
@@ -309,16 +330,20 @@ class CaptionForegroundService : Service() {
                         committedLineId = recorded.lineId
                         it.copy(
                             originalText = transcript,
-                            // Partials overwrite the open line; finals close it so the next
-                            // utterance starts fresh. Works the same for mic and system audio
-                            // now that both stream.
+                            // On final the live slot clears; the final text
+                            // itself is fully stable.
+                            liveStableText = stab?.stable ?: "",
+                            liveUnstableText = stab?.unstable ?: "",
                             transcriptLines = recorded.lines,
                             status = RecognitionStatus.PROCESSING,
                             lastError = null
                         )
                     }
-                    if (committedLineId != NO_LINE_ID) {
-                        queueTranslation(transcript, committedLineId, result.isFinal)
+                    if (result.isFinal) {
+                        currentUtteranceId++
+                        if (committedLineId != NO_LINE_ID) {
+                            queueFinalized(transcript, committedLineId)
+                        }
                     }
                 }
             }
@@ -443,6 +468,8 @@ class CaptionForegroundService : Service() {
         hasPro: Boolean
     ) = OverlayUiState(
         originalText = runtime.originalText,
+        liveStableText = runtime.liveStableText,
+        liveUnstableText = runtime.liveUnstableText,
         translatedText = runtime.translatedText.ifBlank { runtime.originalText },
         transcriptText = overlayTranscriptText(runtime),
         status = runtime.status,
@@ -461,21 +488,13 @@ class CaptionForegroundService : Service() {
         fontId = if (hasPro) settings.overlayFontId else OverlayFontCatalog.FREE_FONT_ID
     )
 
-    private fun queueTranslation(text: String, lineId: Long, isFinal: Boolean = false) {
+    /** Queue finalized recognizer text for sentence segmentation + translation. */
+    private fun queueFinalized(text: String, lineId: Long) {
         synchronized(this) {
-            if (isFinal) {
-                while (pendingFinalTranslations.size >= MAX_TRANSCRIPT_LINES) {
-                    pendingFinalTranslations.poll()
-                }
-                pendingFinalTranslations.add(TranslationRequest(text, lineId, true))
-                // Finals are retained in the queue; do not translate the same
-                // immutable snapshot again through the mutable partial slot.
-                bufferedText = ""
-                bufferedLineId = NO_LINE_ID
-            } else {
-                bufferedText = text
-                bufferedLineId = lineId
+            while (pendingFinalTranslations.size >= MAX_TRANSCRIPT_LINES) {
+                pendingFinalTranslations.poll()
             }
+            pendingFinalTranslations.add(FinalizedInput(text, lineId))
         }
         translateSignals.trySend(Unit)
     }
@@ -483,53 +502,56 @@ class CaptionForegroundService : Service() {
     private fun resetTranslationQueue() {
         synchronized(this) {
             pendingFinalTranslations.clear()
-            bufferedText = ""
-            bufferedLineId = NO_LINE_ID
-            lastAppliedLiveLineId = NO_LINE_ID
-            lastTranslatedPartialId = NO_LINE_ID
-            lastTranslatedPartialText = ""
+            lastFinalLineId = NO_LINE_ID
+            fragmentPendingSinceMs = 0L
+            currentUtteranceId = 0L
         }
+        sentencePipeline.reset()
+        liveStabilizer.reset()
         while (translateSignals.tryReceive().isSuccess) {
             // Drain any stale signal from a prior session.
         }
     }
 
-    private suspend fun translateSnapshot(request: TranslationRequest) {
+    /**
+     * Translate ONE complete sentence and commit it: appended to its line's
+     * committed translation (never rewriting text already on screen) and, when
+     * [updateRuntime] is true, shown as the latest committed translation.
+     * With [updateRuntime] = false (session stopping) only history is saved —
+     * the runtime state is being torn down.
+     */
+    private suspend fun translateSentence(request: SentenceRequest, updateRuntime: Boolean) {
         val captionSettings = app.container.settingsRepository.settingsFlow.first()
         val translated = app.container.translationRepository.translate(
-            text = request.text,
+            text = request.sentence,
             sourceCode = captionSettings.sourceLanguageCode,
             targetCode = captionSettings.targetLanguageCode,
             autoDetect = currentAudioSource == AudioSource.SYSTEM || captionSettings.autoDetectSource
         )
         if (translated.isBlank()) {
-            app.container.runtimeStore.update {
-                it.copy(status = if (paused) RecognitionStatus.PAUSED else RecognitionStatus.LISTENING)
+            if (updateRuntime) {
+                app.container.runtimeStore.update {
+                    it.copy(status = if (paused) RecognitionStatus.PAUSED else RecognitionStatus.LISTENING)
+                }
             }
             return
         }
         val translatedWithGlossary = applyGlossary(translated, app.container.glossary.list())
-        app.container.runtimeStore.update {
-            val applied = applyTranslationResult(
-                lines = it.transcriptLines,
-                currentTranslatedText = it.translatedText,
-                lastAppliedLiveLineId = lastAppliedLiveLineId,
-                requestLineId = request.lineId,
-                isFinal = request.saveHistory,
-                translatedText = translatedWithGlossary,
-                noLineId = NO_LINE_ID
-            )
-            lastAppliedLiveLineId = applied.lastAppliedLiveLineId
-            it.copy(
-                translatedText = applied.translatedText,
-                transcriptLines = applied.lines,
-                status = if (paused) RecognitionStatus.PAUSED else RecognitionStatus.LISTENING
-            )
+        if (updateRuntime) {
+            app.container.runtimeStore.update {
+                it.copy(
+                    translatedText = translatedWithGlossary,
+                    transcriptLines = appendTranscriptTranslation(
+                        it.transcriptLines, request.lineId, translatedWithGlossary
+                    ),
+                    status = if (paused) RecognitionStatus.PAUSED else RecognitionStatus.LISTENING
+                )
+            }
         }
-        if (request.saveHistory && captionSettings.saveHistory) {
+        if (captionSettings.saveHistory) {
             app.container.transcriptHistory.add(
                 TranscriptEntry(
-                    originalText = request.text,
+                    originalText = request.sentence,
                     translatedText = translatedWithGlossary,
                     sourceLanguage = if (currentAudioSource == AudioSource.SYSTEM) "auto" else captionSettings.sourceLanguageCode,
                     targetLanguage = captionSettings.targetLanguageCode
@@ -538,7 +560,21 @@ class CaptionForegroundService : Service() {
         }
     }
 
-    private data class TranslationRequest(val text: String, val lineId: Long, val saveHistory: Boolean)
+    /**
+     * Session end: release any held sentence fragment and translate it on the
+     * application scope so the last words are not lost when the service stops.
+     */
+    private fun flushPendingSentenceOnStop() {
+        val requests = sentencePipeline.onFlush(lastFinalLineId)
+        if (requests.isEmpty()) return
+        app.container.appScope.launch {
+            for (req in requests) {
+                runCatching { translateSentence(req, updateRuntime = false) }
+            }
+        }
+    }
+
+    private data class FinalizedInput(val text: String, val lineId: Long)
 
     private fun showOverlay() {
         if (overlayController != null) return
@@ -582,6 +618,9 @@ class CaptionForegroundService : Service() {
     private fun stopFlow() {
         captionSessionActive.set(false)
         paused = false
+        // Flush before reset: the held sentence fragment is translated and
+        // saved to history on the app scope (see flushPendingSentenceOnStop).
+        flushPendingSentenceOnStop()
         resetTranslationQueue()
         try { speechEngine?.stop() } catch (_: Throwable) {}
         speechEngine = null
@@ -685,7 +724,12 @@ class CaptionForegroundService : Service() {
 
         private const val CHANNEL_ID = "caption_channel"
         private const val NOTIF_ID = 2001
-        private const val PARTIAL_THROTTLE_MS = 350L
+
+        /** Translation-loop tick: how often the held-fragment flush is re-checked. */
+        private const val FRAGMENT_TICK_MS = 500L
+
+        /** A held sentence fragment is flushed after this much speech silence. */
+        private const val FRAGMENT_FLUSH_DELAY_MS = 2500L
         private const val NO_LINE_ID = -1L
     }
 }

@@ -16,6 +16,12 @@ data class CaptionRuntimeLine(
 data class CaptionRuntimeState(
     val originalText: String = "",
     val translatedText: String = "",
+    /** Stable prefix of the in-progress partial (original language): words
+     * confirmed unchanged across consecutive partials. Rendered solid. */
+    val liveStableText: String = "",
+    /** Still-changing tail of the in-progress partial. Rendered dimmed in a
+     * fixed-height slot so it never reflows the committed caption body. */
+    val liveUnstableText: String = "",
     val transcriptLines: List<CaptionRuntimeLine> = emptyList(),
     val status: RecognitionStatus = RecognitionStatus.IDLE,
     val running: Boolean = false,

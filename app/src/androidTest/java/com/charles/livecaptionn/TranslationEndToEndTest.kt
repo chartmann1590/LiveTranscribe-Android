@@ -5,7 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.charles.livecaptionn.overlay.OverlayUiState
 import com.charles.livecaptionn.overlay.computeOverlayTextDisplay
 import com.charles.livecaptionn.service.CaptionRuntimeState
-import com.charles.livecaptionn.service.applyTranslationResult
+import com.charles.livecaptionn.service.SentenceTranslationPipeline
+import com.charles.livecaptionn.service.appendTranscriptTranslation
 import com.charles.livecaptionn.service.overlayTranscriptText
 import com.charles.livecaptionn.service.recordTranscriptResultWithId
 import com.charles.livecaptionn.service.updateTranscriptTranslation
@@ -140,38 +141,52 @@ class TranslationEndToEndTest {
                 translations += translated
             }
 
-            // Simulate continuous Vosk partials evolving (1 -> 2 -> 3) while partial 1 finishes translating.
+            // Simulate the current pipeline: evolving Vosk partials are never
+            // translated; the finalized line is segmented, and its sentence
+            // translation is committed to the line, rendering below the original.
             val p1 = recordTranscriptResultWithId(emptyList(), inputs[0], isFinal = false, newLineId = 1L)
             val p2 = recordTranscriptResultWithId(p1.lines, inputs[1], isFinal = false, newLineId = 2L)
-            val p3 = recordTranscriptResultWithId(p2.lines, inputs[2], isFinal = false, newLineId = 3L)
+            val fin = recordTranscriptResultWithId(p2.lines, inputs[2], isFinal = true, newLineId = 3L)
 
-            val appliedPartial = applyTranslationResult(
-                lines = p3.lines,
-                currentTranslatedText = "",
-                lastAppliedLiveLineId = -1L,
-                requestLineId = p1.lineId,
-                isFinal = false,
-                translatedText = translations[0],
-                noLineId = -1L
+            val pipeline = SentenceTranslationPipeline()
+            assertTrue(
+                "Partials must never produce translation requests",
+                pipeline.onSpeechResult(inputs[0], isFinal = false, lineId = p1.lineId).isEmpty()
+            )
+            assertTrue(
+                pipeline.onSpeechResult(inputs[1], isFinal = false, lineId = p2.lineId).isEmpty()
+            )
+            // Unpunctuated Vosk final: held as a fragment until the pause-flush.
+            assertTrue(
+                pipeline.onSpeechResult(inputs[2], isFinal = true, lineId = fin.lineId).isEmpty()
+            )
+            val requests = pipeline.onFlush(fin.lineId)
+            assertEquals(1, requests.size)
+            assertEquals(inputs[2], requests.single().sentence)
+
+            val committedLines = appendTranscriptTranslation(
+                lines = fin.lines,
+                lineId = fin.lineId,
+                translatedSentence = translations[2]
             )
             val body = overlayTranscriptText(
                 CaptionRuntimeState(
                     originalText = inputs[2],
-                    translatedText = appliedPartial.translatedText,
-                    transcriptLines = appliedPartial.lines
+                    translatedText = translations[2],
+                    transcriptLines = committedLines
                 )
             )
             val display = computeOverlayTextDisplay(
                 OverlayUiState(
                     originalText = inputs[2],
-                    translatedText = appliedPartial.translatedText,
+                    translatedText = translations[2],
                     transcriptText = body,
                     showOriginal = true
                 )
             )
             assertTrue("Original Russian text should remain visible", display.showOriginal)
             assertEquals(inputs[2], display.originalText)
-            assertEquals(translations[0], display.translatedText)
+            assertEquals(translations[2], display.translatedText)
             assertFalse(display.translatedText == "…")
         } finally {
             repo.close()
