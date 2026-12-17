@@ -40,6 +40,7 @@ class SettingsDataStore(private val context: Context) : SettingsRepository {
             p[STT_URL] = next.sttBaseUrl.trim()
             p[OVERLAY_W] = next.overlayWidthDp
             p[OVERLAY_H] = next.overlayHeightDp
+            p[OVERLAY_SIZE_CUSTOMIZED] = next.overlaySizeCustomized
             p[OVERLAY_THEME] = next.overlayThemeId
             p[OVERLAY_FONT] = next.overlayFontId
             p[UI_LANG] = next.uiLanguageCode.orEmpty().ifBlank { "en" }
@@ -73,6 +74,7 @@ class SettingsDataStore(private val context: Context) : SettingsRepository {
             sttBaseUrl = this[STT_URL] ?: CaptionSettings.DEFAULT_STT_URL,
             overlayWidthDp = this[OVERLAY_W] ?: CaptionSettings.DEFAULT_OVERLAY_WIDTH_DP,
             overlayHeightDp = this[OVERLAY_H] ?: CaptionSettings.DEFAULT_OVERLAY_HEIGHT_DP,
+            overlaySizeCustomized = this[OVERLAY_SIZE_CUSTOMIZED] ?: false,
             overlayThemeId = this[OVERLAY_THEME] ?: defaults.overlayThemeId,
             overlayFontId = this[OVERLAY_FONT] ?: defaults.overlayFontId,
             uiLanguageCode = this[UI_LANG] ?: defaults.uiLanguageCode,
@@ -100,6 +102,7 @@ class SettingsDataStore(private val context: Context) : SettingsRepository {
         val STT_URL = stringPreferencesKey("stt_url")
         val OVERLAY_W = intPreferencesKey("overlay_w")
         val OVERLAY_H = intPreferencesKey("overlay_h")
+        val OVERLAY_SIZE_CUSTOMIZED = booleanPreferencesKey("overlay_size_customized")
         val OVERLAY_THEME = stringPreferencesKey("overlay_theme")
         val OVERLAY_FONT = stringPreferencesKey("overlay_font")
         val UI_LANG = stringPreferencesKey("ui_language")

@@ -532,7 +532,11 @@ private fun CaptionControlCard(
                         .fillMaxWidth()
                         .height(72.dp)
                 ) {
-                    Column {
+                    // Full width with symmetric horizontal insets, so RTL
+                    // captions (Arabic, Hebrew, Persian, Urdu) start the
+                    // same distance from their edge as LTR ones instead of
+                    // hugging the card border.
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                         val stable = ui.runtime.liveStableText
                         val unstable = ui.runtime.liveUnstableText
                         val variantColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -553,7 +557,8 @@ private fun CaptionControlCard(
                             text = liveAnnotated,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         if (ui.runtime.translatedText.isNotBlank()) {
                             Text(
@@ -561,7 +566,8 @@ private fun CaptionControlCard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }

@@ -19,6 +19,10 @@ data class CaptionSettings(
     val sttBaseUrl: String = DEFAULT_STT_URL,
     val overlayWidthDp: Int = DEFAULT_OVERLAY_WIDTH_DP,
     val overlayHeightDp: Int = DEFAULT_OVERLAY_HEIGHT_DP,
+    /** True once the user has dragged the resize handle. Until then the
+     *  overlay uses a screen-relative default (see OverlaySizing) and the
+     *  width/height above are just the legacy sentinel, not a real choice. */
+    val overlaySizeCustomized: Boolean = false,
     /** Pro perk. Defaults render identically to the app's original look. */
     val overlayThemeId: String = "default",
     val overlayFontId: String = "default",
@@ -37,8 +41,18 @@ data class CaptionSettings(
     companion object {
         val DEFAULT_BASE_URL: String = BuildConfig.DEFAULT_TRANSLATE_URL
         val DEFAULT_STT_URL: String = BuildConfig.DEFAULT_STT_URL
-        const val DEFAULT_OVERLAY_WIDTH_DP = 320
-        const val DEFAULT_OVERLAY_HEIGHT_DP = 180
+        /**
+         * The old fixed default, kept only as a sentinel: installs from
+         * before the customized flag have exactly this on disk whether or
+         * not the user ever resized, because the DataStore writes every
+         * field on every update. Nothing should display this size for an
+         * uncustomized overlay anymore — OverlaySizing replaces it with a
+         * screen-relative default.
+         */
+        const val LEGACY_DEFAULT_OVERLAY_WIDTH_DP = 320
+        const val LEGACY_DEFAULT_OVERLAY_HEIGHT_DP = 180
+        const val DEFAULT_OVERLAY_WIDTH_DP = LEGACY_DEFAULT_OVERLAY_WIDTH_DP
+        const val DEFAULT_OVERLAY_HEIGHT_DP = LEGACY_DEFAULT_OVERLAY_HEIGHT_DP
         const val MIN_OVERLAY_WIDTH_DP = 180
         const val MIN_OVERLAY_HEIGHT_DP = 80
     }

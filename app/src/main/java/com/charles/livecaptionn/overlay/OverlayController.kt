@@ -10,6 +10,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -53,14 +54,66 @@ class OverlayController(
     private var closeButton: ImageButton? = null
     private var params: WindowManager.LayoutParams? = null
 
-    fun show(initialX: Int, initialY: Int, widthDp: Int, heightDp: Int) {
+    /** Last committed body we rendered; a change means a sentence landed. */
+    private var lastCommittedText: String? = null
+
+    /**
+     * A scroll-to-tail is owed but the scroll content hasn't been laid out
+     * at its new height yet. The layout-change listener on the content
+     * pays this off — posting fullScroll() right after setText() was the
+     * old approach, and it regularly ran before the layout pass, scrolling
+     * to the *previous* bottom and leaving the newest line clipped.
+     */
+    private var scrollToTailPending = false
+    private var wasMinimized = false
+    private var lastBodyTextSizeSp: Float? = null
+
+    fun show(
+        initialX: Int,
+        initialY: Int,
+        widthDp: Int,
+        heightDp: Int,
+        sizeCustomized: Boolean = false
+    ) {
         if (root != null) return
-        showInternal(initialX, initialY, widthDp, heightDp)
+        showInternal(initialX, initialY, widthDp, heightDp, sizeCustomized)
     }
 
-    private fun showInternal(initialX: Int, initialY: Int, widthDp: Int, heightDp: Int) {
-        val widthPx = (widthDp * density).roundToInt()
-        val heightPx = (heightDp * density).roundToInt()
+    private fun showInternal(
+        initialX: Int,
+        initialY: Int,
+        savedWidthDp: Int,
+        savedHeightDp: Int,
+        sizeCustomized: Boolean
+    ) {
+        // A hand-dragged size wins; the legacy 320x180dp sentinel becomes a
+        // screen-relative default instead of clipping its own translation.
+        val (screenWidthPx, screenHeightPx) = screenSizePx()
+        val size = resolveOverlaySizeDp(
+            screenWidthDp = (screenWidthPx / density).roundToInt(),
+            screenHeightDp = (screenHeightPx / density).roundToInt(),
+            savedWidthDp = savedWidthDp,
+            savedHeightDp = savedHeightDp,
+            sizeCustomized = sizeCustomized
+        )
+        val widthPx = (size.widthDp * density).roundToInt()
+        val heightPx = (size.heightDp * density).roundToInt()
+        val (xPx, yPx) = clampOverlayPositionPx(
+            xPx = initialX,
+            yPx = initialY,
+            overlayWidthPx = widthPx,
+            overlayHeightPx = heightPx,
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx
+        )
+        Log.i(
+            TAG,
+            "show screen=${(screenWidthPx / density).roundToInt()}x" +
+                "${(screenHeightPx / density).roundToInt()}dp " +
+                "size=${size.widthDp}x${size.heightDp}dp " +
+                "saved=${savedWidthDp}x${savedHeightDp}dp customized=$sizeCustomized " +
+                "pos=($xPx,$yPx)px"
+        )
 
         val p = WindowManager.LayoutParams(
             widthPx,
@@ -75,8 +128,8 @@ class OverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = initialX
-            y = initialY
+            x = xPx
+            y = yPx
         }
         params = p
 
@@ -143,7 +196,7 @@ class OverlayController(
             setTextColor(Color.WHITE)
             text = ""
             setLineSpacing(dp(2).toFloat(), 1.05f)
-            setPadding(0, dp(1), 0, dp(2))
+            applyCaptionInsets(topDp = 1, bottomDp = 2)
             textSize = 14f
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
@@ -171,7 +224,10 @@ class OverlayController(
             setTextColor(Color.WHITE)
             text = "…"
             setLineSpacing(dp(3).toFloat(), 1.1f)
-            setPadding(0, dp(2), 0, dp(4))
+            // The generous bottom inset keeps the last line clear of the
+            // resize handle in the corner when scrolled to the tail —
+            // for RTL captions that corner is where the line *starts*.
+            applyCaptionInsets(topDp = 2, bottomDp = 18)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -195,6 +251,17 @@ class OverlayController(
             )
             isFillViewport = false
             isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = true
+        }
+
+        // Pay off an owed scroll-to-tail once the content actually has its
+        // new height. This is the reliable moment: setText() only schedules
+        // a layout, so anything posted straight after it can still see the
+        // old height and stop a line short.
+        scrollContent.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (scrollToTailPending && bottom - top != oldBottom - oldTop) {
+                scrollContent.post { scrollBodyToTail(consumePending = true) }
+            }
         }
 
         // Live (in-progress) line: a FIXED-HEIGHT slot under the scrolling
@@ -205,7 +272,7 @@ class OverlayController(
             setTextColor(Color.WHITE)
             text = ""
             setLineSpacing(dp(3).toFloat(), 1.1f)
-            setPadding(0, dp(2), 0, dp(2))
+            applyCaptionInsets(topDp = 2, bottomDp = 2)
             maxLines = LIVE_LINE_LINES
             ellipsize = TextUtils.TruncateAt.END
             visibility = View.INVISIBLE
@@ -281,55 +348,100 @@ class OverlayController(
 
         val display = computeOverlayTextDisplay(ui)
 
-        if (display.showOriginal) {
+        // Exactly ONE fixed-height live slot is reserved, chosen by the
+        // show-original *setting* rather than by whether text happens to
+        // be present this update:
+        //   - showOriginal on: the original section is the live line (the
+        //     service sets originalText and the live split from the same
+        //     partial, so nothing is lost), and it stays reserved while
+        //     blank so the first spoken words don't shove the body down.
+        //   - showOriginal off: the live slot under the body takes over.
+        // Reserving both at once — original visible above, live INVISIBLE
+        // but still holding two lines below — is what starved the body
+        // down to a sliver at the old default size. Either way the slot's
+        // height never changes mid-session, which keeps the PR #258
+        // no-jumping-text guarantee intact.
+        if (ui.showOriginal) {
             originalText?.typeface = Typeface.create(font.typeface, Typeface.ITALIC)
             originalText?.textSize = display.originalTextSizeSp
             // Stabilized rendering: stable prefix solid, unstable tail
             // dimmed — and a fixed height so the original line growing or
             // shrinking never pushes the caption body around.
-            originalText?.text = spannedStableUnstable(
-                stable = display.originalStableText,
-                unstable = display.originalUnstableText,
-                red = textR, green = textG, blue = textB,
-                stableAlpha = 190, unstableAlpha = 85
-            )
+            originalText?.text = if (display.showOriginal) {
+                spannedStableUnstable(
+                    stable = display.originalStableText,
+                    unstable = display.originalUnstableText,
+                    red = textR, green = textG, blue = textB,
+                    stableAlpha = 190, unstableAlpha = 85
+                )
+            } else {
+                ""
+            }
             originalText?.let { setFixedLineHeight(it, display.originalTextSizeSp, LIVE_LINE_LINES) }
             dividerView?.setBackgroundColor(Color.argb(45, textR, textG, textB))
             originalContainer?.visibility = if (ui.minimized) View.GONE else View.VISIBLE
+            liveText?.visibility = View.GONE
         } else {
             originalContainer?.visibility = View.GONE
+            // Live slot: fixed height is ALWAYS reserved (even while
+            // INVISIBLE) so nothing reflows when it appears or clears.
+            liveText?.typeface = font.typeface
+            liveText?.textSize = display.translatedTextSizeSp
+            liveText?.let { setFixedLineHeight(it, display.translatedTextSizeSp, LIVE_LINE_LINES) }
+            if (display.showLiveLine && !ui.minimized) {
+                liveText?.text = spannedStableUnstable(
+                    stable = display.liveStableText,
+                    unstable = display.liveUnstableText,
+                    red = textR, green = textG, blue = textB,
+                    stableAlpha = 255, unstableAlpha = 110
+                )
+                liveText?.visibility = View.VISIBLE
+            } else {
+                liveText?.visibility = if (ui.minimized) View.GONE else View.INVISIBLE
+            }
         }
 
         translatedText?.setTextColor(theme.textRgb)
         translatedText?.typeface = font.typeface
-        translatedText?.text = display.translatedText
+        // Only touch the body when a sentence actually committed. Partials
+        // update several times a second, and re-setting identical text
+        // still schedules layout work for nothing.
+        val committedChanged = shouldScrollOverlayToTail(lastCommittedText, display.translatedText)
+        if (committedChanged) {
+            lastCommittedText = display.translatedText
+            translatedText?.text = display.translatedText
+            scrollToTailPending = true
+        }
+        // A bigger caption font reflows the whole body, so re-land on the
+        // newest line once that layout settles.
+        val textSizeChanged = lastBodyTextSizeSp != display.translatedTextSizeSp
+        if (textSizeChanged) {
+            lastBodyTextSizeSp = display.translatedTextSizeSp
+            scrollToTailPending = true
+        }
         translatedText?.textSize = display.translatedTextSizeSp
         translatedText?.visibility = View.VISIBLE
         body?.visibility = if (ui.minimized) View.GONE else View.VISIBLE
+        // Coming back from minimized, land on the newest caption rather
+        // than wherever the scroll view happened to be left.
+        val restoredFromMinimized = wasMinimized && !ui.minimized
+        if (restoredFromMinimized) scrollToTailPending = true
+        wasMinimized = ui.minimized
 
-        // Live slot: fixed height is ALWAYS reserved (even while INVISIBLE)
-        // so nothing reflows when it appears or clears.
-        liveText?.typeface = font.typeface
-        liveText?.textSize = display.translatedTextSizeSp
-        liveText?.let { setFixedLineHeight(it, display.translatedTextSizeSp, LIVE_LINE_LINES) }
-        if (display.showLiveLine && !ui.minimized) {
-            liveText?.text = spannedStableUnstable(
-                stable = display.liveStableText,
-                unstable = display.liveUnstableText,
-                red = textR, green = textG, blue = textB,
-                stableAlpha = 255, unstableAlpha = 110
-            )
-            liveText?.visibility = View.VISIBLE
-        } else {
-            liveText?.visibility = View.INVISIBLE
-        }
         pauseButton?.setImageResource(
             if (ui.status == RecognitionStatus.PAUSED) android.R.drawable.ic_media_play
             else android.R.drawable.ic_media_pause
         )
-        // Auto-scroll to bottom on new text
-        body?.post {
-            try { body?.fullScroll(View.FOCUS_DOWN) } catch (_: Throwable) { }
+        // New committed line: the newest translation must be visible.
+        // Scroll now for the case where the content height doesn't change
+        // (the sentence fit on the existing last line), and leave the
+        // pending flag set so the content's layout-change listener scrolls
+        // again once the new height is real.
+        // Deliberately gated on this update's events, not on the pending
+        // flag alone: a flag left over from a same-height commit must not
+        // yank the body back on every partial while the user reads history.
+        if ((committedChanged || restoredFromMinimized || textSizeChanged) && !ui.minimized) {
+            body?.post { scrollBodyToTail(consumePending = false) }
         }
     }
 
@@ -355,11 +467,54 @@ class OverlayController(
         pauseButton = null
         minButton = null
         closeButton = null
+        lastCommittedText = null
+        scrollToTailPending = false
+        wasMinimized = false
+        lastBodyTextSizeSp = null
     }
 
     // ── Helpers ──
 
     private fun dp(value: Int): Int = (value * density).roundToInt()
+
+    /**
+     * Symmetric start/end insets for caption text, plus first-strong text
+     * direction so an Arabic or Hebrew caption aligns to its own start
+     * edge instead of inheriting the (left-to-right) layout direction.
+     *
+     * The caption views used to carry no horizontal padding of their own,
+     * which left RTL glyphs sitting against the rounded border under the
+     * scroll bar while LTR text looked comfortably inset. Both edges now
+     * get the same inset on top of the container's padding.
+     */
+    private fun TextView.applyCaptionInsets(topDp: Int, bottomDp: Int) {
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        setPaddingRelative(dp(CAPTION_INSET_DP), dp(topDp), dp(CAPTION_INSET_DP), dp(bottomDp))
+    }
+
+    /** Current display size in px, rotation included. */
+    private fun screenSizePx(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
+            }
+        }
+        val metrics = context.resources.displayMetrics
+        return metrics.widthPixels to metrics.heightPixels
+    }
+
+    private fun scrollBodyToTail(consumePending: Boolean) {
+        val scroll = body ?: return
+        val content = scroll.getChildAt(0) ?: return
+        if (scroll.height == 0 || content.height == 0) return
+        try {
+            scroll.scrollTo(0, overlayTailScrollYPx(content.height, scroll.height))
+        } catch (_: Throwable) {
+            // The window can go away between the layout and this post.
+        }
+        if (consumePending) scrollToTailPending = false
+    }
 
     /**
      * Build text with the stable prefix at [stableAlpha] and the unstable
@@ -416,7 +571,12 @@ class OverlayController(
     }
 
     companion object {
-        /** Lines reserved in the fixed-height live/original slots. */
+        private const val TAG = "OverlayController"
+
+        /** Start/end inset for caption text, on top of the container padding. */
+        private const val CAPTION_INSET_DP = 6
+
+        /** Lines reserved in the fixed-height live/original slot. */
         private const val LIVE_LINE_LINES = 2
 
         /** Approx line height as a multiple of text size (matches the 1.1 line spacing + padding). */
@@ -481,11 +641,20 @@ class OverlayController(
                 MotionEvent.ACTION_UP -> {
                     val wDp = (lp.width / density).roundToInt()
                     val hDp = (lp.height / density).roundToInt()
+                    // From here on this size is the user's choice: it
+                    // persists across sessions and process death, and the
+                    // screen-relative default never overrides it.
                     scope.launch {
                         settingsRepository.update {
-                            it.copy(overlayWidthDp = wDp, overlayHeightDp = hDp)
+                            it.copy(
+                                overlayWidthDp = wDp,
+                                overlayHeightDp = hDp,
+                                overlaySizeCustomized = true
+                            )
                         }
                     }
+                    scrollToTailPending = true
+                    body?.post { scrollBodyToTail(consumePending = false) }
                     return true
                 }
             }

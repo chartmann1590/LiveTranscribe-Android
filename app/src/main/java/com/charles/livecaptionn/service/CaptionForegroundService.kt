@@ -589,7 +589,13 @@ class CaptionForegroundService : Service() {
                 onToggleMinimize = { toggleMinimized() },
                 uiStrings = { app.container.uiLocalization.latestStrings() }
             ).apply {
-                show(settings.overlayX, settings.overlayY, settings.overlayWidthDp, settings.overlayHeightDp)
+                show(
+                    settings.overlayX,
+                    settings.overlayY,
+                    settings.overlayWidthDp,
+                    settings.overlayHeightDp,
+                    settings.overlaySizeCustomized
+                )
             }
             val runtime = app.container.runtimeStore.state.value
             val hasPro = app.container.premiumRepository.state.first().hasPro
