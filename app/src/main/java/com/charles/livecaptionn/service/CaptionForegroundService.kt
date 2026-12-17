@@ -180,7 +180,7 @@ class CaptionForegroundService : Service() {
         failureMessage = null
         if (!Settings.canDrawOverlays(this)) {
             Log.e("CaptionService", "Overlay permission missing.")
-            failAndStop("Overlay permission is required. Enable it in system settings and try again.")
+            failAndStop(CaptionErrors.OVERLAY_PERMISSION_REQUIRED)
             return
         }
 

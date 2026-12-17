@@ -693,6 +693,16 @@ private fun PermissionsCard(
             SectionLabel(t["Permissions"])
             PermissionRow(t["Microphone"], ui.micPermissionGranted) { onRequestAudioPermission() }
             PermissionRow(t["Overlay"], ui.overlayPermissionGranted) { onOpenOverlaySettings() }
+            if (!ui.overlayPermissionGranted) {
+                // Android 11+ ignores the package on the overlay settings
+                // intent, so Grant can't land on this app's toggle. Say so
+                // up front instead of dropping the user into a long list.
+                Text(
+                    text = t["Android opens a list of apps rather than this app's own page. Find Live CaptionN in the list, allow it to display over other apps, then come back here."],
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

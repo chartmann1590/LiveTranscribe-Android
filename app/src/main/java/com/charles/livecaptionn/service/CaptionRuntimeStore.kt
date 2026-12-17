@@ -31,6 +31,42 @@ data class CaptionRuntimeState(
     val translationIsError: Boolean = false
 )
 
+/**
+ * Errors the UI has to recognize again later, rather than string-matching
+ * a literal that three files each spelled out for themselves.
+ */
+object CaptionErrors {
+    const val OVERLAY_PERMISSION_REQUIRED =
+        "Overlay permission is required. Enable it in system settings and try again."
+
+    /**
+     * Drop the overlay-permission error once the permission is actually
+     * granted. The sweep found the control card still showing it after the
+     * user granted access in system settings and came back — both
+     * permission rows were checked and Start worked, but the red message
+     * stayed until a session ran. Permission state was already re-read on
+     * every resume; the runtime error just never got the memo.
+     *
+     * Only this exact error clears, and only a stopped session returns to
+     * IDLE: a running session's status belongs to the service.
+     */
+    fun clearOverlayPermissionError(
+        state: CaptionRuntimeState,
+        overlayPermissionGranted: Boolean
+    ): CaptionRuntimeState {
+        if (!overlayPermissionGranted) return state
+        if (state.lastError != OVERLAY_PERMISSION_REQUIRED) return state
+        return state.copy(
+            lastError = null,
+            status = if (state.status == RecognitionStatus.ERROR && !state.running) {
+                RecognitionStatus.IDLE
+            } else {
+                state.status
+            }
+        )
+    }
+}
+
 class CaptionRuntimeStore {
     private val mutable = MutableStateFlow(CaptionRuntimeState())
     val state: StateFlow<CaptionRuntimeState> = mutable.asStateFlow()

@@ -80,6 +80,7 @@ object UiStringCatalog {
         "Microphone",
         "Overlay",
         "Grant",
+        "Android opens a list of apps rather than this app's own page. Find Live CaptionN in the list, allow it to display over other apps, then come back here.",
 
         // Audio source
         "Audio Source",
