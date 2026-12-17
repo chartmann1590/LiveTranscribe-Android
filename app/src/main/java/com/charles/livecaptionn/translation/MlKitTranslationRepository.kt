@@ -10,6 +10,8 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +61,18 @@ class MlKitTranslationRepository : TranslationRepository {
 
     private val mutableStatus = MutableStateFlow(TranslationStatus())
     override val statusFlow: StateFlow<TranslationStatus> = mutableStatus.asStateFlow()
+
+    /** Only ever expires the transient "model ready" note. */
+    private val statusScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * Success clears a stale download or error line, but not a "model
+     * ready" note that this very call just produced — wiping it here is
+     * why the card used to go straight from "Downloading…" to blank.
+     */
+    private fun clearStatusUnlessTransient() {
+        if (!mutableStatus.value.transient) mutableStatus.value = TranslationStatus()
+    }
 
     override suspend fun translate(
         text: String,
@@ -115,7 +129,7 @@ class MlKitTranslationRepository : TranslationRepository {
                 translateBlocking(translator, clean)
             }?.trim() ?: throw TranslationTimeoutException("Translation timed out.")
             recentFailures.remove(key)
-            mutableStatus.value = TranslationStatus()
+            clearStatusUnlessTransient()
             Log.d(TAG, "ML Kit $sourceCode→$targetCode ok: '${clean.take(40)}' → '${translated.take(40)}'")
             translated
         } catch (t: Throwable) {
@@ -167,7 +181,7 @@ class MlKitTranslationRepository : TranslationRepository {
         recentFailures.remove(key)
         try {
             ensurePairReady(src, dst)
-            mutableStatus.value = TranslationStatus()
+            clearStatusUnlessTransient()
             Log.i(TAG, "ML Kit model ready for $sourceCode → $targetCode")
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -193,7 +207,7 @@ class MlKitTranslationRepository : TranslationRepository {
         recentFailures.remove(key)
         try {
             ensurePairReady(src, dst)
-            mutableStatus.value = TranslationStatus()
+            clearStatusUnlessTransient()
             Log.i(TAG, "ML Kit model ready for $sourceCode → $targetCode")
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -214,16 +228,11 @@ class MlKitTranslationRepository : TranslationRepository {
         return lock.withLock {
             if (readyPairs.contains(key)) return@withLock translator
             val missing = missingLanguageModels(src, dst)
-            if (missing.isNotEmpty()) {
-                val labels = missing.map { languageLabel(it) }.distinct()
-                val downloadMsg = if (labels.size == 1) {
-                    "Downloading ${labels[0]} translation model…"
-                } else {
-                    "Downloading ${labels.joinToString(" & ")} translation models…"
-                }
+            val downloadedLabels = missing.map { languageLabel(it) }.distinct()
+            if (downloadedLabels.isNotEmpty()) {
                 mutableStatus.value = TranslationStatus(
                     downloading = true,
-                    message = downloadMsg,
+                    message = translationModelDownloadingMessage(downloadedLabels),
                     isError = false
                 )
             }
@@ -235,7 +244,18 @@ class MlKitTranslationRepository : TranslationRepository {
                 )
                 readyPairs.add(key)
                 recentFailures.remove(key)
-                mutableStatus.value = TranslationStatus()
+                if (downloadedLabels.isNotEmpty()) {
+                    // Say the download landed, briefly. A model that was
+                    // already on the phone announces nothing, so ordinary
+                    // sessions don't gain a status line they never had.
+                    mutableStatus.value = TranslationStatus(
+                        message = translationModelReadyMessage(downloadedLabels),
+                        transient = true
+                    )
+                    expireTransientStatus(statusScope, mutableStatus)
+                } else {
+                    mutableStatus.value = TranslationStatus()
+                }
                 translator
             } catch (ce: CancellationException) {
                 mutableStatus.value = TranslationStatus()

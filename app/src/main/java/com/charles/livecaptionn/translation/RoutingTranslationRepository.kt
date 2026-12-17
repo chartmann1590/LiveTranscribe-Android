@@ -2,6 +2,9 @@ package com.charles.livecaptionn.translation
 
 import com.charles.livecaptionn.data.SettingsRepository
 import com.charles.livecaptionn.settings.TranslationBackend
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +27,9 @@ class RoutingTranslationRepository(
 
     private val mutableStatus = MutableStateFlow(TranslationStatus())
     override val statusFlow: StateFlow<TranslationStatus> = mutableStatus.asStateFlow()
+
+    /** Only ever expires a transient note mirrored from a delegate. */
+    private val statusScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var cachedBackend: TranslationBackend? = null
@@ -64,6 +70,11 @@ class RoutingTranslationRepository(
         } finally {
             mirrorJob.cancel()
             mutableStatus.value = delegate.statusFlow.value
+            // Mirroring stops with the call, so this copy has to expire a
+            // transient "model ready" note itself. Without it the note
+            // would sit here until the next translation, and a session
+            // started later would open by announcing a stale download.
+            expireTransientStatus(statusScope, mutableStatus)
         }
     }
 
