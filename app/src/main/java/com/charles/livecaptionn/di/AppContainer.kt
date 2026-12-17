@@ -22,6 +22,7 @@ import com.charles.livecaptionn.translation.RoutingTranslationRepository
 import com.charles.livecaptionn.translation.TranslationRepository
 import com.charles.livecaptionn.ui.l10n.UiLocalizationRepository
 import com.charles.livecaptionn.update.UpdateChecker
+import com.charles.livecaptionn.update.UpdateDismissalStore
 import com.charles.livecaptionn.update.UpdateNotifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,8 @@ class AppContainer(context: Context) {
     val voskRegistry: VoskModelRegistry = VoskModelRegistry(context.applicationContext)
     val localVoskClient: LocalVoskSttClient = LocalVoskSttClient(voskRegistry)
     val languageCatalogStore: LanguageCatalogStore = LanguageCatalogStore(settingsRepository, appScope)
-    val updateChecker: UpdateChecker = UpdateChecker()
+    val updateChecker: UpdateChecker =
+        UpdateChecker(UpdateDismissalStore(context.applicationContext))
     val bugReportRepo: BugReportRepo = BugReportRepo(context.applicationContext)
     val premiumStore: PremiumLocalStore = PremiumLocalStore(context.applicationContext)
     val premiumRepository: PremiumRepository =

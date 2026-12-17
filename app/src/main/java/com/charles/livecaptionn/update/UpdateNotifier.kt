@@ -60,8 +60,9 @@ class UpdateNotifier(
                     buildString {
                         append(readyLine)
                         append("\n\n")
-                        if (info.notes.isNotBlank()) {
-                            append(info.notes.take(400))
+                        val notes = cleanReleaseNotes(info.notes)
+                        if (notes.isNotBlank()) {
+                            append(notes.take(400))
                         }
                     }
                 )

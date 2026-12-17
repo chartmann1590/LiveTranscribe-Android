@@ -26,7 +26,9 @@ class UpdateCheckWorker(
 
     override suspend fun doWork(): Result {
         if (!BuildConfig.GITHUB_SELF_UPDATE_ENABLED) return Result.success()
-        val checker = UpdateChecker()
+        // Same dismissal store as the banner: a version the user already
+        // said "Later" to shouldn't come back as a notification.
+        val checker = UpdateChecker(UpdateDismissalStore(applicationContext))
         val info = checker.check() ?: return Result.success()
         val ui = (applicationContext as? LiveCaptionApp)?.container?.uiLocalization
         UpdateNotifier(

@@ -86,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -119,6 +120,7 @@ import com.charles.livecaptionn.ui.premium.PremiumCard
 import com.charles.livecaptionn.ui.premium.PremiumUiState
 import com.charles.livecaptionn.ui.premium.PremiumViewModel
 import com.charles.livecaptionn.update.UpdateInfo
+import com.charles.livecaptionn.update.cleanReleaseNotes
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1623,13 +1625,18 @@ private fun UpdateAvailableBanner(
                     )
                 }
             }
-            if (info.notes.isNotBlank()) {
+            // GitHub markdown rendered as-is showed "## What's Changed"
+            // and full URLs in the card; cleanReleaseNotes keeps the
+            // sentences and the PR numbers and drops the syntax.
+            val notes = remember(info.notes) { cleanReleaseNotes(info.notes) }
+            if (notes.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = info.notes.take(240),
+                    text = notes,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    maxLines = 4
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (fromPlayStore) {
