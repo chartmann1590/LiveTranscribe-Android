@@ -5,6 +5,7 @@ import com.charles.livecaptionn.settings.TranslationBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +95,7 @@ class RoutingTranslationRepository(
     }
 
     override fun close() {
+        statusScope.coroutineContext.cancelChildren()
         mlKit.close()
         libre.close()
     }

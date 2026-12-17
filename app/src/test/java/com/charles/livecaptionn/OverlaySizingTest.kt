@@ -2,6 +2,7 @@ package com.charles.livecaptionn
 
 import com.charles.livecaptionn.overlay.OverlaySizeDp
 import com.charles.livecaptionn.overlay.clampOverlayPositionPx
+import com.charles.livecaptionn.overlay.isOverlayAtTail
 import com.charles.livecaptionn.overlay.defaultOverlaySizeDp
 import com.charles.livecaptionn.overlay.overlayTailScrollYPx
 import com.charles.livecaptionn.overlay.resolveOverlaySizeDp
@@ -167,5 +168,15 @@ class OverlaySizingTest {
         assertEquals(600, overlayTailScrollYPx(contentHeightPx = 1000, viewportHeightPx = 400))
         assertEquals(0, overlayTailScrollYPx(contentHeightPx = 300, viewportHeightPx = 400))
         assertEquals(0, overlayTailScrollYPx(contentHeightPx = 400, viewportHeightPx = 400))
+    }
+
+    @Test
+    fun atTail_trueAtBottomAndWithinSlack_falseInHistory() {
+        // 1000px of captions in a 400px viewport: the tail sits at 600.
+        assertTrue(isOverlayAtTail(600, 1000, 400, tolerancePx = 30))
+        assertTrue(isOverlayAtTail(575, 1000, 400, tolerancePx = 30))
+        assertFalse(isOverlayAtTail(200, 1000, 400, tolerancePx = 30))
+        // Everything fits, so the reader is trivially on the newest line.
+        assertTrue(isOverlayAtTail(0, 300, 400, tolerancePx = 30))
     }
 }

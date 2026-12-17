@@ -47,7 +47,10 @@ class UpdateDismissalStore internal constructor(private val prefs: SharedPrefere
         prefs.edit()
             .putInt(KEY_DISMISSED_BUILD, info.buildNumber)
             .putString(KEY_DISMISSED_TAG, info.tagName)
-            .apply()
+            // Synchronous on purpose: tapping "Later" and immediately
+            // swiping the app away is exactly the case that has to stick,
+            // and this file holds two values.
+            .commit()
     }
 
     companion object {

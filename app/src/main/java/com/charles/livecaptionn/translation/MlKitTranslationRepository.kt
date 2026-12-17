@@ -12,6 +12,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -363,6 +364,9 @@ class MlKitTranslationRepository : TranslationRepository {
     }
 
     override fun close() {
+        // Drop a pending "model ready" expiry without making the scope
+        // unusable if the repository is warmed up again.
+        statusScope.coroutineContext.cancelChildren()
         val toClose = synchronized(this) {
             readyPairs.clear()
             recentFailures.clear()

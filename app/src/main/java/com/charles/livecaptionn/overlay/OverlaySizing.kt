@@ -136,6 +136,20 @@ fun clampOverlayPositionPx(
 fun shouldScrollOverlayToTail(previousCommittedText: String?, newCommittedText: String): Boolean =
     previousCommittedText != newCommittedText
 
+/**
+ * Whether the reader is sitting at the tail, within a finger's worth of
+ * slack. This is what decides if a shrinking viewport may move the scroll
+ * position: someone at the newest caption should stay on it when a status
+ * line grows the header, and someone reading history shouldn't be moved
+ * at all.
+ */
+fun isOverlayAtTail(
+    scrollYPx: Int,
+    contentHeightPx: Int,
+    viewportHeightPx: Int,
+    tolerancePx: Int
+): Boolean = scrollYPx >= overlayTailScrollYPx(contentHeightPx, viewportHeightPx) - tolerancePx
+
 /** Scroll offset that puts the last line of content at the viewport bottom. */
 fun overlayTailScrollYPx(contentHeightPx: Int, viewportHeightPx: Int): Int =
     (contentHeightPx - viewportHeightPx).coerceAtLeast(0)

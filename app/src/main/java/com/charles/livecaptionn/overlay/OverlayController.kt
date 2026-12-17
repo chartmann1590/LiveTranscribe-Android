@@ -264,6 +264,24 @@ class OverlayController(
             }
         }
 
+        // The viewport can shrink without the captions changing at all: a
+        // downloading or error line grows the header and takes the space
+        // from the body. If the reader was on the newest caption, keep
+        // them there instead of leaving it clipped until the next sentence
+        // commits. If they were reading history, leave them alone.
+        body?.addOnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val oldHeight = oldBottom - oldTop
+            if (bottom - top != oldHeight && oldHeight > 0) {
+                val wasAtTail = scrollToTailPending || isOverlayAtTail(
+                    scrollYPx = view.scrollY,
+                    contentHeightPx = scrollContent.height,
+                    viewportHeightPx = oldHeight,
+                    tolerancePx = dp(TAIL_TOLERANCE_DP)
+                )
+                if (wasAtTail) view.post { scrollBodyToTail(consumePending = true) }
+            }
+        }
+
         // Live (in-progress) line: a FIXED-HEIGHT slot under the scrolling
         // body. Its height is reserved whether or not it currently shows
         // text, so the committed body above it never shifts when the live
@@ -575,6 +593,9 @@ class OverlayController(
 
         /** Start/end inset for caption text, on top of the container padding. */
         private const val CAPTION_INSET_DP = 6
+
+        /** How close to the bottom still counts as reading the newest caption. */
+        private const val TAIL_TOLERANCE_DP = 12
 
         /** Lines reserved in the fixed-height live/original slot. */
         private const val LIVE_LINE_LINES = 2
