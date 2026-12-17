@@ -109,7 +109,19 @@ class OverlaySizingTest {
             resolveOverlaySizeDp(phoneWidthDp, phoneHeightDp, 320, 180, sizeCustomized = true)
         )
         assertEquals(
-            OverlaySizeDp(200, 100),
+            OverlaySizeDp(240, 140),
+            resolveOverlaySizeDp(phoneWidthDp, phoneHeightDp, 240, 140, sizeCustomized = true)
+        )
+    }
+
+    @Test
+    fun resolve_customizedSizeBelowReadableFloor_isRaisedToFloor() {
+        // The fixed chrome (padding + header + two-line original slot)
+        // takes about 109dp at the default text size, so a stored 100dp
+        // height has no caption body at all. Respecting a hand-dragged
+        // size stops where the overlay stops being an overlay.
+        assertEquals(
+            OverlaySizeDp(200, CaptionSettings.MIN_OVERLAY_HEIGHT_DP),
             resolveOverlaySizeDp(phoneWidthDp, phoneHeightDp, 200, 100, sizeCustomized = true)
         )
     }
@@ -168,6 +180,32 @@ class OverlaySizingTest {
         assertEquals(600, overlayTailScrollYPx(contentHeightPx = 1000, viewportHeightPx = 400))
         assertEquals(0, overlayTailScrollYPx(contentHeightPx = 300, viewportHeightPx = 400))
         assertEquals(0, overlayTailScrollYPx(contentHeightPx = 400, viewportHeightPx = 400))
+    }
+
+    @Test
+    fun tailScrollY_smallViewport_neverScrollsPastLastLineTop() {
+        // The device case from 2026-12-17: a 240x140dp hand-dragged
+        // overlay leaves a ~31dp (70px) body. The last line is ~27dp
+        // (61px) and carries an 18dp (41px) bottom inset, so scrolling
+        // to the padded content bottom sliced the top off the newest
+        // translation. The tail stops at the line's own top instead.
+        val content = 1000
+        val lastLineTop = content - 41 - 61
+        assertEquals(lastLineTop, overlayTailScrollYPx(content, 70, lastLineTop))
+        // A roomy viewport keeps the full bottom clearance.
+        assertEquals(600, overlayTailScrollYPx(content, 400, lastLineTop))
+        // Everything fits: nothing to scroll either way.
+        assertEquals(0, overlayTailScrollYPx(300, 400, 200))
+    }
+
+    @Test
+    fun atTail_smallViewport_lastLineTopCountsAsTail() {
+        // The reader parked on the newest line of a small overlay sits
+        // above the padded content bottom. A header that grows must
+        // still recognize them as being at the tail.
+        val lastLineTop = 898
+        assertTrue(isOverlayAtTail(lastLineTop, 1000, 70, tolerancePx = 27, lastLineTopPx = lastLineTop))
+        assertFalse(isOverlayAtTail(200, 1000, 70, tolerancePx = 27, lastLineTopPx = lastLineTop))
     }
 
     @Test

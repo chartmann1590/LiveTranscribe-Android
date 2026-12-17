@@ -147,9 +147,31 @@ fun isOverlayAtTail(
     scrollYPx: Int,
     contentHeightPx: Int,
     viewportHeightPx: Int,
-    tolerancePx: Int
-): Boolean = scrollYPx >= overlayTailScrollYPx(contentHeightPx, viewportHeightPx) - tolerancePx
+    tolerancePx: Int,
+    lastLineTopPx: Int? = null
+): Boolean = scrollYPx >=
+    overlayTailScrollYPx(contentHeightPx, viewportHeightPx, lastLineTopPx) - tolerancePx
 
-/** Scroll offset that puts the last line of content at the viewport bottom. */
-fun overlayTailScrollYPx(contentHeightPx: Int, viewportHeightPx: Int): Int =
-    (contentHeightPx - viewportHeightPx).coerceAtLeast(0)
+/**
+ * Scroll offset that puts the last line of content at the viewport bottom.
+ *
+ * [lastLineTopPx] matters when the user has dragged the overlay small.
+ * The caption view carries a generous bottom inset (it keeps the last
+ * line clear of the resize handle), and scrolling to the padded content
+ * bottom spends that inset out of the viewport first. Device
+ * verification on 2026-12-17 caught the result at 240x140dp: the header
+ * and the original slot left a roughly 31dp body, so a 27dp line plus
+ * its 18dp inset didn't fit and the newest translation arrived with its
+ * top sliced off. The tail therefore never scrolls past the last line's
+ * own top — a roomy overlay still gets its clearance, and a small one
+ * gives the clearance up before it gives up glyphs.
+ */
+fun overlayTailScrollYPx(
+    contentHeightPx: Int,
+    viewportHeightPx: Int,
+    lastLineTopPx: Int? = null
+): Int {
+    val tail = (contentHeightPx - viewportHeightPx).coerceAtLeast(0)
+    if (lastLineTopPx == null) return tail
+    return tail.coerceAtMost(lastLineTopPx.coerceAtLeast(0))
+}

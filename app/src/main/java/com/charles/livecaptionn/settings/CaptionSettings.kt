@@ -54,6 +54,16 @@ data class CaptionSettings(
         const val DEFAULT_OVERLAY_WIDTH_DP = LEGACY_DEFAULT_OVERLAY_WIDTH_DP
         const val DEFAULT_OVERLAY_HEIGHT_DP = LEGACY_DEFAULT_OVERLAY_HEIGHT_DP
         const val MIN_OVERLAY_WIDTH_DP = 180
-        const val MIN_OVERLAY_HEIGHT_DP = 80
+
+        /**
+         * The smallest overlay that can still show a caption. At the
+         * default text size the fixed chrome alone — padding, header,
+         * and the two-line original slot — takes about 109dp, so the old
+         * 80dp floor let the handle (or an old stored size) produce an
+         * overlay with no caption body at all. 140dp keeps roughly one
+         * full line under the divider; the tail scroll gives up its
+         * bottom clearance before it clips that line.
+         */
+        const val MIN_OVERLAY_HEIGHT_DP = 140
     }
 }

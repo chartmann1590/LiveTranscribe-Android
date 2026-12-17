@@ -276,7 +276,8 @@ class OverlayController(
                     scrollYPx = view.scrollY,
                     contentHeightPx = scrollContent.height,
                     viewportHeightPx = oldHeight,
-                    tolerancePx = dp(TAIL_TOLERANCE_DP)
+                    tolerancePx = dp(TAIL_TOLERANCE_DP),
+                    lastLineTopPx = lastCaptionLineTopPx()
                 )
                 if (wasAtTail) view.post { scrollBodyToTail(consumePending = true) }
             }
@@ -522,12 +523,29 @@ class OverlayController(
         return metrics.widthPixels to metrics.heightPixels
     }
 
+    /**
+     * Top of the newest caption line in scroll-content coordinates, or
+     * null before the caption view has a layout. The tail scroll uses it
+     * as a ceiling so a small hand-dragged overlay can't spend its whole
+     * viewport on the caption view's bottom inset and clip the line the
+     * scroll exists to reveal.
+     */
+    private fun lastCaptionLineTopPx(): Int? {
+        val text = translatedText ?: return null
+        val layout = text.layout ?: return null
+        if (layout.lineCount == 0) return null
+        return text.top + text.paddingTop + layout.getLineTop(layout.lineCount - 1)
+    }
+
     private fun scrollBodyToTail(consumePending: Boolean) {
         val scroll = body ?: return
         val content = scroll.getChildAt(0) ?: return
         if (scroll.height == 0 || content.height == 0) return
         try {
-            scroll.scrollTo(0, overlayTailScrollYPx(content.height, scroll.height))
+            scroll.scrollTo(
+                0,
+                overlayTailScrollYPx(content.height, scroll.height, lastCaptionLineTopPx())
+            )
         } catch (_: Throwable) {
             // The window can go away between the layout and this post.
         }
