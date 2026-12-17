@@ -86,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -119,6 +120,7 @@ import com.charles.livecaptionn.ui.premium.PremiumCard
 import com.charles.livecaptionn.ui.premium.PremiumUiState
 import com.charles.livecaptionn.ui.premium.PremiumViewModel
 import com.charles.livecaptionn.update.UpdateInfo
+import com.charles.livecaptionn.update.cleanReleaseNotes
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -532,7 +534,11 @@ private fun CaptionControlCard(
                         .fillMaxWidth()
                         .height(72.dp)
                 ) {
-                    Column {
+                    // Full width with symmetric horizontal insets, so RTL
+                    // captions (Arabic, Hebrew, Persian, Urdu) start the
+                    // same distance from their edge as LTR ones instead of
+                    // hugging the card border.
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                         val stable = ui.runtime.liveStableText
                         val unstable = ui.runtime.liveUnstableText
                         val variantColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -553,7 +559,8 @@ private fun CaptionControlCard(
                             text = liveAnnotated,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         if (ui.runtime.translatedText.isNotBlank()) {
                             Text(
@@ -561,7 +568,8 @@ private fun CaptionControlCard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -687,6 +695,16 @@ private fun PermissionsCard(
             SectionLabel(t["Permissions"])
             PermissionRow(t["Microphone"], ui.micPermissionGranted) { onRequestAudioPermission() }
             PermissionRow(t["Overlay"], ui.overlayPermissionGranted) { onOpenOverlaySettings() }
+            if (!ui.overlayPermissionGranted) {
+                // Android 11+ ignores the package on the overlay settings
+                // intent, so Grant can't land on this app's toggle. Say so
+                // up front instead of dropping the user into a long list.
+                Text(
+                    text = t["Android opens a list of apps rather than this app's own page. Find Live CaptionN in the list, allow it to display over other apps, then come back here."],
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -1607,13 +1625,18 @@ private fun UpdateAvailableBanner(
                     )
                 }
             }
-            if (info.notes.isNotBlank()) {
+            // GitHub markdown rendered as-is showed "## What's Changed"
+            // and full URLs in the card; cleanReleaseNotes keeps the
+            // sentences and the PR numbers and drops the syntax.
+            val notes = remember(info.notes) { cleanReleaseNotes(info.notes) }
+            if (notes.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = info.notes.take(240),
+                    text = notes,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    maxLines = 4
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (fromPlayStore) {

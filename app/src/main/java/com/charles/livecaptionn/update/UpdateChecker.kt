@@ -25,7 +25,9 @@ import java.util.concurrent.TimeUnit
  * releases won't accidentally trigger false positives. Dev builds (versionCode = 1)
  * will see any `v1.0.N` tag where N > 1.
  */
-class UpdateChecker {
+class UpdateChecker(
+    private val dismissalStore: UpdateDismissalStore? = null
+) {
 
     private val mutable = MutableStateFlow<UpdateInfo?>(null)
     val available: StateFlow<UpdateInfo?> = mutable.asStateFlow()
@@ -57,10 +59,16 @@ class UpdateChecker {
                 }
                 val body = response.body?.string().orEmpty()
                 val parsed = parseRelease(body) ?: return@withContext null
-                if (parsed.buildNumber > BuildConfig.VERSION_CODE) {
+                if (parsed.buildNumber > BuildConfig.VERSION_CODE &&
+                    dismissalStore?.isDismissed(parsed) != true
+                ) {
                     mutable.value = parsed
                     parsed
                 } else {
+                    // Also the dismissed case: "Later" for this version means
+                    // the banner stays gone on relaunch and the periodic
+                    // worker doesn't notify about it either. A newer release
+                    // has a higher build number and shows again.
                     // Keep prior value cleared so dismissed banners stay dismissed.
                     mutable.value = null
                     null
@@ -72,8 +80,13 @@ class UpdateChecker {
         }
     }
 
-    /** Clears any currently-surfaced update (used when the user dismisses the banner). */
+    /**
+     * The user tapped "Later". Remember the version before clearing the
+     * banner, because clearing alone only lasted until the next launch's
+     * check put the same card back.
+     */
     fun dismiss() {
+        mutable.value?.let { dismissalStore?.dismiss(it) }
         mutable.value = null
     }
 

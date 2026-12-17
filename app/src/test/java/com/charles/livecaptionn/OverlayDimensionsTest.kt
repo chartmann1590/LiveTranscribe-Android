@@ -7,14 +7,26 @@ import org.junit.Test
 
 class OverlayDimensionsTest {
 
+    // 320x180 is no longer the displayed default — it clipped its own
+    // translation in the 2026-12-17 UI sweep. It survives only as the
+    // "never resized" sentinel that OverlaySizing replaces with a
+    // screen-relative size (see OverlaySizingTest), so these values must
+    // not drift or existing installs stop being recognized.
     @Test
-    fun defaultOverlayWidth_is320dp() {
+    fun storedDefaultWidth_isLegacySentinel320dp() {
         assertEquals(320, CaptionSettings().overlayWidthDp)
+        assertEquals(320, CaptionSettings.LEGACY_DEFAULT_OVERLAY_WIDTH_DP)
     }
 
     @Test
-    fun defaultOverlayHeight_is180dp() {
+    fun storedDefaultHeight_isLegacySentinel180dp() {
         assertEquals(180, CaptionSettings().overlayHeightDp)
+        assertEquals(180, CaptionSettings.LEGACY_DEFAULT_OVERLAY_HEIGHT_DP)
+    }
+
+    @Test
+    fun freshSettings_sizeIsNotCustomized() {
+        assertEquals(false, CaptionSettings().overlaySizeCustomized)
     }
 
     @Test

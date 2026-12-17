@@ -188,6 +188,13 @@ fun OnboardingScreen(
                     OutlinedButton(onClick = onRequestAudioPermission, modifier = Modifier.weight(1f)) { Text(t["Microphone"]) }
                     OutlinedButton(onClick = onOpenOverlaySettings, modifier = Modifier.weight(1f)) { Text(t["Overlay"]) }
                 }
+                if (!ui.overlayPermissionGranted) {
+                    Text(
+                        t["Android opens a list of apps rather than this app's own page. Find Live CaptionN in the list, allow it to display over other apps, then come back here."],
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 

@@ -180,7 +180,7 @@ class CaptionForegroundService : Service() {
         failureMessage = null
         if (!Settings.canDrawOverlays(this)) {
             Log.e("CaptionService", "Overlay permission missing.")
-            failAndStop("Overlay permission is required. Enable it in system settings and try again.")
+            failAndStop(CaptionErrors.OVERLAY_PERMISSION_REQUIRED)
             return
         }
 
@@ -589,7 +589,13 @@ class CaptionForegroundService : Service() {
                 onToggleMinimize = { toggleMinimized() },
                 uiStrings = { app.container.uiLocalization.latestStrings() }
             ).apply {
-                show(settings.overlayX, settings.overlayY, settings.overlayWidthDp, settings.overlayHeightDp)
+                show(
+                    settings.overlayX,
+                    settings.overlayY,
+                    settings.overlayWidthDp,
+                    settings.overlayHeightDp,
+                    settings.overlaySizeCustomized
+                )
             }
             val runtime = app.container.runtimeStore.state.value
             val hasPro = app.container.premiumRepository.state.first().hasPro

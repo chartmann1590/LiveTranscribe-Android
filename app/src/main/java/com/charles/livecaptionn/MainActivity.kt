@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.charles.livecaptionn.ads.AdUnits
 import com.charles.livecaptionn.ads.BannerAd
 import com.charles.livecaptionn.review.ReviewPrompter
+import com.charles.livecaptionn.service.CaptionErrors
 import com.charles.livecaptionn.service.CaptionForegroundService
 import com.charles.livecaptionn.service.MediaProjectionHolder
 import com.charles.livecaptionn.settings.AudioSource
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 app.container.runtimeStore.update {
                     it.copy(
                         status = com.charles.livecaptionn.speech.RecognitionStatus.ERROR,
-                        lastError = "Overlay permission is required. Enable it in system settings and try again."
+                        lastError = CaptionErrors.OVERLAY_PERMISSION_REQUIRED
                     )
                 }
                 return@launch

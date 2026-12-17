@@ -18,6 +18,7 @@ import com.charles.livecaptionn.compatibility.CompatibilityTier
 import com.charles.livecaptionn.compatibility.DeviceCompatibilityChecker
 import com.charles.livecaptionn.compatibility.DeviceSpecs
 import com.charles.livecaptionn.di.AppContainer
+import com.charles.livecaptionn.service.CaptionErrors
 import com.charles.livecaptionn.settings.AudioSource
 import com.charles.livecaptionn.settings.SttBackend
 import com.charles.livecaptionn.settings.TranslationBackend
@@ -164,10 +165,21 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Re-read both permissions — MainScreen calls this on every ON_RESUME,
+     * which is exactly when the user returns from system settings. A fresh
+     * overlay grant also clears the stale "overlay permission is required"
+     * runtime error, so the control card stops contradicting the checked
+     * permission rows under it.
+     */
     fun refreshPermissionState() {
+        val overlayGranted = hasOverlayPermission()
+        container.runtimeStore.update {
+            CaptionErrors.clearOverlayPermissionError(it, overlayGranted)
+        }
         mutableState.value = mutableState.value.copy(
             micPermissionGranted = hasMicPermission(),
-            overlayPermissionGranted = hasOverlayPermission()
+            overlayPermissionGranted = overlayGranted
         )
     }
 
@@ -326,20 +338,29 @@ class MainViewModel(
     }
 
     fun openOverlayPermissionSettings(context: Context) {
+        // The package URI is worth sending, but it can't do what the UI
+        // sweep hoped: since Android 11 the platform deliberately ignores
+        // `package:` data on this action and always opens the top-level
+        // "Display over other apps" list, so no intent lands a Pixel user
+        // on LiveCaptionN's own toggle (developer.android.com, "Permissions
+        // updates in Android 11"). It still helps on Android 9/10, which
+        // minSdk 28 covers, and the permissions card now tells everyone
+        // else to find the app in the list instead of leaving them to guess.
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${context.packageName}")
         )
         // Some OEM builds / Android Go devices ship no activity for the per-app overlay
         // screen (Crashlytics #154). Fall back to the generic overlay list, then to the
-        // app's details page, instead of crashing.
+        // app's details page, then to Settings itself, instead of crashing.
         val fallbacks = listOf(
             intent,
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
             Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${context.packageName}")
-            )
+            ),
+            Intent(Settings.ACTION_SETTINGS)
         )
         for (candidate in fallbacks) {
             try {
