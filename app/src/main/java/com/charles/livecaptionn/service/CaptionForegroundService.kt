@@ -580,14 +580,23 @@ class CaptionForegroundService : Service() {
         if (overlayController != null) return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            overlayController = OverlayController(
+            val controller = OverlayController(
                 context = this@CaptionForegroundService,
                 scope = serviceScope,
                 settingsRepository = app.container.settingsRepository,
                 onPauseResume = { togglePause() },
                 onClose = { stopFlow() },
                 onToggleMinimize = { toggleMinimized() },
-                uiStrings = { app.container.uiLocalization.latestStrings() }
+                uiStrings = { app.container.uiLocalization.latestStrings() },
+                onOverlayAttachFailed = { t ->
+                    // The system can deny the overlay window even though
+                    // canDrawOverlays() reported true (OEM restrictions such as
+                    // Samsung's anti-overlay protection). Surface the error
+                    // instead of crashing the service with a BadTokenException.
+                    Log.e("CaptionService", "Overlay attach failed: ${t.message}", t)
+                    overlayController = null
+                    failAndStop(CaptionErrors.OVERLAY_PERMISSION_REQUIRED)
+                }
             ).apply {
                 show(
                     settings.overlayX,
@@ -597,6 +606,10 @@ class CaptionForegroundService : Service() {
                     settings.overlaySizeCustomized
                 )
             }
+            // A refused addView already nulled overlayController from the
+            // failure callback and stopped the service; do not resurrect it.
+            if (overlayController == null) return@launch
+            overlayController = controller
             val runtime = app.container.runtimeStore.state.value
             val hasPro = app.container.premiumRepository.state.first().hasPro
             overlayController?.update(buildOverlayUi(runtime, settings, hasPro))

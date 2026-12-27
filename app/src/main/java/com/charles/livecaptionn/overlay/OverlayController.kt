@@ -35,7 +35,16 @@ class OverlayController(
     private val onPauseResume: () -> Unit,
     private val onClose: () -> Unit,
     private val onToggleMinimize: () -> Unit,
-    private val uiStrings: () -> UiStrings = { UiStrings.EMPTY }
+    private val uiStrings: () -> UiStrings = { UiStrings.EMPTY },
+    /**
+     * Invoked when the system refuses to attach the caption overlay with a
+     * BadTokenException. canDrawOverlays() can report true while the system
+     * still denies the addView — OEM overlay restrictions (e.g. Samsung's
+     * anti-overlay protection for apps installed outside the official stores)
+     * reject window type 2038 even though the permission appears granted.
+     * The caller should surface the error instead of the app crashing.
+     */
+    private val onOverlayAttachFailed: (Throwable) -> Unit = {}
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = context.resources.displayMetrics.density
@@ -330,7 +339,11 @@ class OverlayController(
         } catch (t: Throwable) {
             root = null
             params = null
-            throw t
+            // Do not rethrow: the system may deny window type 2038 even when
+            // canDrawOverlays() returns true (OEM overlay restrictions such as
+            // Samsung's protection for sideloaded apps). Hand the failure to
+            // the caller so it can surface an error instead of crashing.
+            onOverlayAttachFailed(t)
         }
     }
 
