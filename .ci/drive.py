@@ -81,6 +81,7 @@ def top():
     for _ in range(12): scroll(up=True)
 
 def close_ad():
+    if find(r"isn't responding") is not None: tap_text(r"^Wait$"); return True
     act = shell("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'")
     if "AdActivity" in act or ("chrome" in act.lower()):
         shell("input keyevent 4"); time.sleep(1.5); return True
@@ -285,6 +286,8 @@ def full():
     crashes("free user")
 
 def play():
+    shell("settings put global hide_error_dialogs 1"); time.sleep(75)
+    if find(r"isn't responding") is not None: tap_text(r"^Wait$"); time.sleep(5)
     for name, apk in (("live", OLD), ("new", NEW)):
         shell(f"pm uninstall {PKG}"); sh("install", "-g", apk, check=True, timeout=600)
         shell(f"am start -n {PKG}/.MainActivity"); time.sleep(10); close_ad()
