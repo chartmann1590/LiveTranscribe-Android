@@ -90,6 +90,7 @@ jobs:
         include:
           - { api: 34, target: google_apis, mode: full }
           - { api: 36, target: google_apis, mode: full }
+          - { api: 29, target: google_apis, mode: full }
           - { api: 34, target: google_apis_playstore, mode: play }
     steps:
       - uses: actions/checkout@v4

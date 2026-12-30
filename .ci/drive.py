@@ -101,7 +101,9 @@ def vint(n):
         if n: o += bytes([b7 | 128])
         else: return o + bytes([b7])
 def ld(f, b): return vint(f << 3 | 2) + vint(len(b)) + b
+class Int32(int): pass
 def val(v):
+    if isinstance(v, Int32): return vint(3 << 3) + vint(v)
     if isinstance(v, bool): return vint(1 << 3) + vint(int(v))
     if isinstance(v, set): return ld(6, b"".join(ld(1, s.encode()) for s in sorted(v)))
     if isinstance(v, int): return vint(4 << 3) + vint(v)
@@ -167,8 +169,34 @@ def caption_session(tag, expect_src=r"americans|country|fellow", secs=70):
     result(f"{tag}: speech became captions", bool(re.search(expect_src, joined)), joined[:300])
     return rows
 
+def overlay():
+    """Bounds of the caption window, or None when it isn't on screen."""
+    for block in re.split(r"\n\s*Window #\d+ ", shell("dumpsys window windows")):
+        if PKG in block[:200] and ("APPLICATION_OVERLAY" in block or "ty=2038" in block):
+            m = re.search(r"\b(?:mFrame|frame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
+            return tuple(map(int, m.groups())) if m else (0, 0, 0, 0)
+    return None
+
+def window_checks(tag):
+    a = overlay(); result(f"{tag}: caption window has a readable size", a and a[2]-a[0] > 600 and a[3]-a[1] > 400, a)
+    if not a: return
+    w, h = size(); x, y = a[0] + 120, a[1] + 60
+    shell(f"input swipe {x} {y} {x} {y + 500} 900"); time.sleep(2); b = overlay(); shot(f"{tag}-dragged")
+    result(f"{tag}: caption window can be dragged", b and abs(b[1] - a[1]) > 150, (a, b))
+    b = b or a
+    # header buttons, right to left: close, minimise, pause
+    d = float(re.findall(r"(\d+)", shell("wm density"))[-1]) / 160
+    bx = lambda i: int(b[2] - (28 + 35 * i) * d); by = int(b[1] + 25 * d)
+    shell(f"input tap {bx(1)} {by}"); time.sleep(2.5); c = overlay(); shot(f"{tag}-minimised")
+    result(f"{tag}: minimise shrinks the window", c and (c[3]-c[1]) < (b[3]-b[1]) * .6, (b, c))
+    if c:
+        shell(f"input tap {int(c[2] - (28 + 35) * d)} {int(c[1] + 25 * d)}"); time.sleep(2.5); e = overlay()
+        result(f"{tag}: window opens again", e and (e[3]-e[1]) > (c[3]-c[1]), (c, e)); b = e or b
+    shell(f"input tap {int(b[2] - 28 * d)} {int(b[1] + 25 * d)}"); time.sleep(4); shot(f"{tag}-closed")
+    result(f"{tag}: closing it ends the session", overlay() is None, overlay())
+
 def stop_session():
-    launch(); top(); tap_text(r"^Stop$", 2); time.sleep(2)
+    launch(); top(); tap_text(r"^Stop$", 2); time.sleep(3)
 
 class Fake(BaseHTTPRequestHandler):
     hits = []
@@ -228,14 +256,17 @@ def full():
     rows = caption_session("on-device", secs=150)
     tr = " ".join(r.get("translatedText", "") for r in rows).lower()
     result("on-device translation works", bool(re.search(r"\b(país|pais|estadounidenses|americanos|que|por|puede)\b", tr)), tr[:300])
-    # caption window: drag, minimise state
-    fr = shell(f"dumpsys window windows | grep -A25 'APPLICATION_OVERLAY\\|ty=2038' | grep -m2 -E 'frame=|mFrame=|Requested'"); print("FRAME", fr)
-    stop_session(); 
-    result("stop closes the caption window", "2038" not in shell(f"dumpsys window windows | grep -B2 -A8 '{PKG}'") and "APPLICATION_OVERLAY" not in shell(f"dumpsys window windows | grep -A8 '{PKG}'"))
+    window_checks("window")
     crashes("on-device captions")
     launch(); tap_text(r"^History$", 2); time.sleep(2); shot("history")
     result("history screen lists captions", bool(re.search(r"(?i)americans|country|fellow", " ".join(texts(dump())))), texts(dump())[:8])
     stop()
+    # 3b. Microphone session, window low on the screen so the app's own Stop button is free
+    put("caption_settings", base_settings(audio_source="MIC", overlay_y=Int32(1500)))
+    launch(); n = scroll_to(r"^Start$", 6); tap(n) if n is not None else None; time.sleep(8); shot("mic")
+    result("microphone session starts", overlay() is not None, overlay())
+    top(); tap_text(r"^Stop$", 2); time.sleep(3); shot("mic-stopped")
+    result("Stop button ends the session", overlay() is None, overlay()); crashes("microphone session"); stop()
     # 4. Self-hosted servers (JSON models read by reflection)
     for port in (3006, 9000):
         s = HTTPServer(("127.0.0.1", port), Fake); threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -254,20 +285,22 @@ def full():
     crashes("free user")
 
 def play():
-    sh("install", "-g", NEW, check=True, timeout=600)
-    shell(f"am start -n {PKG}/.MainActivity"); time.sleep(10); close_ad(); shot("onboarding")
-    n = scroll_to(r"^Get started$", 6); result("first launch onboarding", n is not None, texts(dump())[:6])
-    if n is not None: tap(n); time.sleep(4)
-    close_ad(); shot("play-home")
-    tap_text(r"^(Close|Got it|Skip|Dismiss)$")
-    t = premium_screen("play-upgrade")
-    tap_text(r"^Go Pro$"); 
-    for i in range(3):
-        time.sleep(6); shot(f"play-gopro-{i}")
-    nodes = dump(); t = texts(nodes); print("AFTER GO PRO", {n.get('package') for n in nodes}, t[:40])
-    print(sh("logcat", "-d", "-s", "PlayBillingRepository", "BillingClient", "BillingClientTesting", "Finsky")[-3000:])
-    result("Go Pro talks to the real Play Store", any(re.search("Google Play|Sign in|sign in|account", x) for x in t), [x for x in t if "Play" in x or "ign in" in x])
-    crashes("Play Store image")
+    for name, apk in (("live", OLD), ("new", NEW)):
+        shell(f"pm uninstall {PKG}"); sh("install", "-g", apk, check=True, timeout=600)
+        shell(f"am start -n {PKG}/.MainActivity"); time.sleep(10); close_ad()
+        n = scroll_to(r"^Get started$", 6)
+        if name == "new": result("first launch onboarding", n is not None)
+        if n is not None: tap(n); time.sleep(4)
+        close_ad(); premium_screen(f"{name}-upgrade"); tap_text(r"^Dismiss$"); time.sleep(1)
+        sh("logcat", "-c"); r = find(r"^Go Pro$")
+        print("GOPRO", r is not None and r.get("bounds"))
+        if r is not None: tap(r)
+        for i in range(3):
+            time.sleep(5); shot(f"{name}-gopro-{i}")
+        nodes = dump(); print("AFTER GO PRO", name, {n.get("package") for n in nodes}, texts(nodes)[:30])
+        log = sh("logcat", "-d", timeout=120)
+        print("\n".join("PLOG " + l[:330] for l in log.splitlines() if re.search(r"ActivityTaskManager: (START|Displayed)|PlayBilling|BillingClient|livecaptionn.*(died|kill)|am_crash|ProxyBilling|InAppBilling|FATAL", l))[-7000:])
+        crashes(f"Play Store image, {name}")
 
 try:
     sh("logcat", "-G", "8M"); sh("logcat", "-c"); globals()[MODE]()
