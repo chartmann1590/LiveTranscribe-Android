@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LiveCaptionN"
 include(":app")
+include(":speechplayer")

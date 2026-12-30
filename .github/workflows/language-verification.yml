@@ -1,137 +1,116 @@
+# TEST BRANCH ONLY: stands in for the dispatchable workflow of the same name so the
+# optimized Play release build can be checked on emulators. Never uploads or publishes.
 name: Language Verification
-
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 13 * * 1'
-  pull_request:
-    paths:
-      - 'app/src/main/java/com/charles/livecaptionn/translation/**'
-      - 'app/src/main/java/com/charles/livecaptionn/speech/**'
-      - 'app/src/main/java/com/charles/livecaptionn/settings/Language.kt'
-      - 'app/src/androidTest/java/com/charles/livecaptionn/AllLanguagesVerificationTest.kt'
-      - 'app/src/androidTest/java/com/charles/livecaptionn/VoskAllLanguagesTest.kt'
-      - 'app/src/androidTest/java/com/charles/livecaptionn/MlKitAllLanguagesTest.kt'
-      - 'app/src/test/java/com/charles/livecaptionn/LanguageCatalogIntegrityTest.kt'
-      - '.github/workflows/language-verification.yml'
-
 permissions:
   contents: read
-
 jobs:
-  tier1-catalog-integrity:
-    name: Tier 1 - catalog integrity + Vosk URL check
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      code: ${{ steps.v.outputs.code }}
     steps:
       - uses: actions/checkout@v4
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - name: Placeholder google-services.json
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { java-version: '17', distribution: temurin }
+      - uses: gradle/actions/setup-gradle@v4
+      - id: v
         run: |
-          if [ ! -f app/google-services.json ]; then
-            cat > app/google-services.json <<'JSON'
-          {"project_info":{"project_number":"0","project_id":"placeholder"},"client":[{"client_info":{"mobilesdk_app_id":"1:0:android:0","android_client_info":{"package_name":"com.charles.livecaptionn"}},"api_key":[{"current_key":"placeholder"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}
-          JSON
-          fi
-      - name: Catalog integrity unit tests
-        run: ./gradlew testGithubDebugUnitTest --tests "com.charles.livecaptionn.LanguageCatalogIntegrityTest" --tests "com.charles.livecaptionn.VoskModelCatalogTest" --tests "com.charles.livecaptionn.LanguageTest"
-      - name: Check every Vosk download URL resolves
-        run: |
-          set -u
-          catalog=app/src/main/java/com/charles/livecaptionn/speech/VoskModelCatalog.kt
-          models=$(grep -oE '"vosk-model-[a-z0-9.-]+"' "$catalog" | tr -d '"' | sort -u)
-          echo "### Vosk model URL check" >> "$GITHUB_STEP_SUMMARY"
-          fail=0
-          for m in $models; do
-            url="https://alphacephei.com/vosk/models/$m.zip"
-            headers=$(curl -sI --max-time 60 "$url")
-            code=$(echo "$headers" | head -1 | awk '{print $2}')
-            echo "$m -> HTTP $code"
-            if [ "$code" != "200" ]; then fail=1; fi
-          done
-          if [ "$fail" != "0" ]; then echo "::error::At least one Vosk model URL did not return HTTP 200"; exit 1; fi
-      - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tier1-unit-test-reports
-          path: app/build/reports/tests/
-          if-no-files-found: ignore
-
-  tier2-emulator-sweep:
-    name: Tier 2 - emulator ML Kit sweep + Vosk subset
-    if: github.event_name != 'pull_request'
-    needs: tier1-catalog-integrity
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Generate app/google-services.json from secret
+          echo "code=$(date -u +'%y%j%H%M')" >> "$GITHUB_OUTPUT"
+          echo "name=1.0.$(date -u +'%Y%m%d.%H%M')" >> "$GITHUB_OUTPUT"
+      - name: Configure signing and app config
         env:
-          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_FILE: ${{ secrets.ANDROID_KEYSTORE_FILE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_APP_OPEN_ID_RELEASE: ${{ secrets.ADMOB_APP_OPEN_ID_RELEASE }}
+          ADMOB_BANNER_ID_RELEASE: ${{ secrets.ADMOB_BANNER_ID_RELEASE }}
+          ADMOB_NATIVE_ID_RELEASE: ${{ secrets.ADMOB_NATIVE_ID_RELEASE }}
         run: |
-          mkdir -p app
-          echo "$GOOGLE_SERVICES_JSON_B64" | base64 --decode > app/google-services.json
-      - name: ML Kit all-language sweep + Vosk subset on emulator
+          chmod +x gradlew
+          git worktree add ../old 3d4c1026456ebaef96f0f80ac03a4c6fe6aab305
+          chmod +x ../old/gradlew
+          for d in . ../old; do
+            printf '%s' "$GOOGLE_SERVICES_JSON" > $d/app/google-services.json
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$d/$ANDROID_KEYSTORE_FILE"
+            cat > $d/keystore.properties <<EOF
+          storeFile=$ANDROID_KEYSTORE_FILE
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            cat > $d/local.properties <<EOF
+          ads.enabled=true
+          ads.admob.app.id=$ADMOB_APP_ID
+          ads.admob.app.open.id.release=$ADMOB_APP_OPEN_ID_RELEASE
+          ads.admob.banner.id.release=$ADMOB_BANNER_ID_RELEASE
+          ads.admob.native.id.release=$ADMOB_NATIVE_ID_RELEASE
+          EOF
+          done
+      - name: Speech clip for the test player
+        run: |
+          mkdir -p speechplayer/src/main/res/raw
+          curl -fsSL -o speechplayer/src/main/res/raw/speech.wav https://github.com/ggml-org/whisper.cpp/raw/v1.7.4/samples/jfk.wav
+          file speechplayer/src/main/res/raw/speech.wav
+      - name: Unit tests
+        run: ./gradlew :app:testPlaystoreDebugUnitTest
+      - name: Optimized release build
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.v.outputs.code }}
+          ANDROID_VERSION_NAME: ${{ steps.v.outputs.name }}
+        run: |
+          ./gradlew :app:assemblePlaystoreRelease :app:bundlePlaystoreRelease :speechplayer:assembleDebug
+          python3 .ci/r8stats.py app/build/outputs/mapping/playstoreRelease/mapping.txt
+          ls -l app/build/outputs/apk/playstore/release app/build/outputs/bundle/playstoreRelease
+      - name: Build of the version that is live today
+        env:
+          ANDROID_VERSION_CODE: '263341314'
+          ANDROID_VERSION_NAME: 1.0.20261130.1314
+        run: cd ../old && ./gradlew :app:assemblePlaystoreRelease -x uploadCrashlyticsMappingFilePlaystoreRelease || ./gradlew :app:assemblePlaystoreRelease
+      - run: |
+          mkdir -p out && cp app/build/outputs/apk/playstore/release/*.apk out/new.apk
+          cp ../old/app/build/outputs/apk/playstore/release/*.apk out/old.apk
+          cp speechplayer/build/outputs/apk/debug/*.apk out/player.apk; ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: test-apks, path: out, retention-days: 1 }
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 34, target: google_apis, mode: full }
+          - { api: 36, target: google_apis, mode: full }
+          - { api: 34, target: google_apis_playstore, mode: play }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: test-apks, path: out }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          pip install --break-system-packages pillow
+      - name: Drive the release build
+        env:
+          NEW_CODE: ${{ needs.build.outputs.code }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
           arch: x86_64
           profile: pixel_6
-          disk-size: 16384M
-          heap-size: 1024M
+          cores: 4
+          ram-size: 5120M
+          disk-size: 10240M
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          # The ML Kit sweep runs in 6 chunks (one gradle invocation each,
-          # scoped by the mlkitLanguages argument). NOTE: android-emulator-runner executes the script line-by-line (one sh -c per line), so NO multi-line shell constructs (functions, continuations) — every chunk is a single line. Run #5 (2026-11-24) ran all 58
-          # languages in a single test/process: it crashed ~18 minutes in
-          # ("Process crashed") and every remaining language's result was
-          # lost. Chunking means one chunk's crash cannot hide the others;
-          # each chunk's reports are copied aside before the next starts,
-          # and the step fails at the end if any chunk failed.
-          script: |
-            mkdir -p app/build/outputs/tier2-chunks
-            echo "=== ML Kit chunk chunk1: af,ar,be,bg,bn,ca,cs,cy,da,de ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=af,ar,be,bg,bn,ca,cs,cy,da,de || echo "chunk1" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk1; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk1/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk1/ || true
-            echo "=== ML Kit chunk chunk2: el,eo,es,et,fa,fi,fr,ga,gl,gu ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=el,eo,es,et,fa,fi,fr,ga,gl,gu || echo "chunk2" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk2; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk2/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk2/ || true
-            echo "=== ML Kit chunk chunk3: he,hi,hr,ht,hu,id,is,it,ja,ka ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=he,hi,hr,ht,hu,id,is,it,ja,ka || echo "chunk3" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk3; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk3/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk3/ || true
-            echo "=== ML Kit chunk chunk4: kn,ko,lt,lv,mk,mr,ms,mt,nl,no ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=kn,ko,lt,lv,mk,mr,ms,mt,nl,no || echo "chunk4" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk4; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk4/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk4/ || true
-            echo "=== ML Kit chunk chunk5: pl,pt,ro,ru,sk,sl,sq,sv,sw,ta ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=pl,pt,ro,ru,sk,sl,sq,sv,sw,ta || echo "chunk5" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk5; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk5/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk5/ || true
-            echo "=== ML Kit chunk chunk6: te,th,tl,tr,uk,ur,vi,zh ==="
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.AllLanguagesVerificationTest -Pandroid.testInstrumentationRunnerArguments.mlkitLanguages=te,th,tl,tr,uk,ur,vi,zh || echo "chunk6" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; mkdir -p app/build/outputs/tier2-chunks/chunk6; cp -r app/build/outputs/androidTest-results app/build/outputs/tier2-chunks/chunk6/ || true; cp -r app/build/reports/androidTests app/build/outputs/tier2-chunks/chunk6/ || true
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.charles.livecaptionn.VoskAllLanguagesTest -Pandroid.testInstrumentationRunnerArguments.voskLanguages=es,de,ru,ja,zh || echo "vosk" >> app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt
-            if [ -s app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt ]; then echo "Failed chunks:"; cat app/build/outputs/tier2-chunks/FAILED_CHUNKS.txt; exit 1; fi
-      - name: Upload test reports and per-language results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tier2-language-results
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
-            app/build/outputs/tier2-chunks/
-          if-no-files-found: ignore
+          script: python3 .ci/drive.py ${{ matrix.mode }} out/old.apk out/new.apk out/player.apk
