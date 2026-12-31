@@ -384,6 +384,8 @@ def crash():
     result("refused caption window doesn't crash", k == "handled", k)
     result("and says why", any(re.search("blocked the caption window|Overlay permission is required", x) for x in t), t[:14])
     crashes("refused window"); shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    shell("input keyevent 3"); time.sleep(2); launch(); top()   # same process, back from settings
+    t = texts(dump()); result("message clears once allowed", not any("Overlay permission is required" in x for x in t), t[:8])
     n = scroll_to(r"^Start$", 6); tap(n) if n is not None else None; time.sleep(8); shot("new-allowed-again")
     result("captions start again once allowed", overlay() is not None, overlay()); stop()
     bad = 0
