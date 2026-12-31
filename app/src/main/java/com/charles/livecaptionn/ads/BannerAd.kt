@@ -1,6 +1,7 @@
 package com.charles.livecaptionn.ads
 
 import android.util.Log
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -34,6 +35,11 @@ fun BannerAd(modifier: Modifier = Modifier) {
             AdView(context).apply {
                 setAdSize(AdSize.BANNER)
                 adUnitId = AdUnits.BANNER
+                // The ad's web view can keep input focus after it has left the
+                // window. Android (mostly 11) then crashes the app with "parameter
+                // must be a descendant of this view" on the next draw. Taps on
+                // the ad don't need focus and still work.
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT

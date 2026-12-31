@@ -40,6 +40,14 @@ object CaptionErrors {
         "Overlay permission is required. Enable it in system settings and try again."
 
     /**
+     * The permission reads as granted but the phone still refused the caption
+     * window. Kept apart from [OVERLAY_PERMISSION_REQUIRED], which is cleared as
+     * soon as the permission looks granted and would vanish before it was read.
+     */
+    const val OVERLAY_BLOCKED =
+        "Your phone blocked the caption window. In system settings, turn \"Display over other apps\" off and on again for LiveCaptionN, then try again."
+
+    /**
      * Drop the overlay-permission error once the permission is actually
      * granted. The sweep found the control card still showing it after the
      * user granted access in system settings and came back — both

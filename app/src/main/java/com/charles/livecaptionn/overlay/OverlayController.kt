@@ -68,15 +68,20 @@ class OverlayController(
     private var wasMinimized = false
     private var lastBodyTextSizeSp: Float? = null
 
+    /**
+     * Puts the caption window on screen. Returns false when the phone refuses
+     * it: canDrawOverlays() can say yes and the window still be denied, if the
+     * permission is withdrawn in between or the phone maker blocks overlays.
+     */
     fun show(
         initialX: Int,
         initialY: Int,
         widthDp: Int,
         heightDp: Int,
         sizeCustomized: Boolean = false
-    ) {
-        if (root != null) return
-        showInternal(initialX, initialY, widthDp, heightDp, sizeCustomized)
+    ): Boolean {
+        if (root != null) return true
+        return showInternal(initialX, initialY, widthDp, heightDp, sizeCustomized)
     }
 
     private fun showInternal(
@@ -85,7 +90,7 @@ class OverlayController(
         savedWidthDp: Int,
         savedHeightDp: Int,
         sizeCustomized: Boolean
-    ) {
+    ): Boolean {
         // A hand-dragged size wins; the legacy 320x180dp sentinel becomes a
         // screen-relative default instead of clipping its own translation.
         val (screenWidthPx, screenHeightPx) = screenSizePx()
@@ -327,11 +332,18 @@ class OverlayController(
         root = frame
         try {
             wm.addView(frame, p)
-        } catch (t: Throwable) {
-            root = null
-            params = null
-            throw t
+        } catch (e: WindowManager.BadTokenException) {
+            return windowRefused(e)
+        } catch (e: SecurityException) {
+            return windowRefused(e)
         }
+        return true
+    }
+
+    private fun windowRefused(e: RuntimeException): Boolean {
+        Log.w("OverlayController", "Caption window refused by the system", e)
+        hide()
+        return false
     }
 
     fun update(ui: OverlayUiState) {

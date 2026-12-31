@@ -580,7 +580,7 @@ class CaptionForegroundService : Service() {
         if (overlayController != null) return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            overlayController = OverlayController(
+            val controller = OverlayController(
                 context = this@CaptionForegroundService,
                 scope = serviceScope,
                 settingsRepository = app.container.settingsRepository,
@@ -588,15 +588,22 @@ class CaptionForegroundService : Service() {
                 onClose = { stopFlow() },
                 onToggleMinimize = { toggleMinimized() },
                 uiStrings = { app.container.uiLocalization.latestStrings() }
-            ).apply {
-                show(
-                    settings.overlayX,
-                    settings.overlayY,
-                    settings.overlayWidthDp,
-                    settings.overlayHeightDp,
-                    settings.overlaySizeCustomized
+            )
+            val shown = controller.show(
+                settings.overlayX,
+                settings.overlayY,
+                settings.overlayWidthDp,
+                settings.overlayHeightDp,
+                settings.overlaySizeCustomized
+            )
+            if (!shown) {
+                failAndStop(
+                    if (Settings.canDrawOverlays(this@CaptionForegroundService)) CaptionErrors.OVERLAY_BLOCKED
+                    else CaptionErrors.OVERLAY_PERMISSION_REQUIRED
                 )
+                return@launch
             }
+            overlayController = controller
             val runtime = app.container.runtimeStore.state.value
             val hasPro = app.container.premiumRepository.state.first().hasPro
             overlayController?.update(buildOverlayUi(runtime, settings, hasPro))

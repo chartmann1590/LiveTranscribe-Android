@@ -14,6 +14,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Thin wrapper around [BillingClient]'s callback API used only by
@@ -134,8 +135,17 @@ class RealBillingClientAdapter(
         }
         val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()
         return suspendCancellableCoroutine { cont ->
-            client.queryPurchasesAsync(params) { _, purchases ->
-                if (cont.isActive) cont.resume(purchases)
+            client.queryPurchasesAsync(params) { billingResult, purchases ->
+                if (!cont.isActive) return@queryPurchasesAsync
+                // A failed query also returns an empty list. Report it as a failure
+                // so a paying customer isn't taken for someone with no purchases.
+                if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                    cont.resume(purchases)
+                } else {
+                    cont.resumeWithException(
+                        IllegalStateException(describe(billingResult.responseCode, billingResult.debugMessage))
+                    )
+                }
             }
         }
     }
