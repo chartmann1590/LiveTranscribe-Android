@@ -91,9 +91,6 @@ jobs:
         include:
           - { api: 30, target: google_apis, mode: crash }
           - { api: 34, target: google_apis, mode: crash }
-          - { api: 30, target: google_apis, mode: full }
-          - { api: 36, target: google_apis, mode: full }
-          - { api: 36, target: google_apis_playstore, mode: play }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

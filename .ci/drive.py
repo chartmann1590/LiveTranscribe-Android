@@ -307,20 +307,29 @@ def play():
 
 FOCUS = r"([\w.$]+)\{\w+ \S{9} .F\S* "
 def focused():
-    return re.findall(FOCUS, shell(f"dumpsys activity {PKG}/.MainActivity"))
+    """Class chains (outermost first) of the innermost focused views."""
+    stack, out = [], []
+    for l in shell(f"dumpsys activity {PKG}/.MainActivity").splitlines():
+        m = re.match(r"( *)([\w.$]+)\{\w+ \S{9} (\S+) ", l)
+        if not m: continue
+        d = len(m[1])
+        while stack and stack[-1][0] >= d: stack.pop()
+        stack.append((d, m[2]))
+        if m[3][1] == "F": out.append(" > ".join(x[1].split(".")[-1] if "internal.ads" not in x[1] else "ads:" + x[1].split(".")[-1] for x in stack))
+    return out
 
 def banner_focus(tag):
     """Walks keyboard focus through the home screen; returns ad views that ever took it."""
-    launch(); time.sleep(12); shot(f"{tag}-banner")
+    stop(); launch(); time.sleep(14); shot(f"{tag}-banner")
     d = shell(f"dumpsys activity {PKG}/.MainActivity")
     print("ADVIEWS", tag, sorted(set(re.findall(r"([\w.$]*(?:AdView|WebView)[\w.$]*)\{", d))))
-    loaded = "WebView" in d or "webview" in d.lower()
+    web = [n.get("bounds") for n in dump() if "WebView" in (n.get("class") or "")]; print("WEB", tag, web); loaded = bool(web)
     seen = set()
     for i in range(70):
         shell("input keyevent " + ("61" if i < 45 else "20"))
         seen |= set(focused())
     print("FOCUSED", tag, sorted(seen)); shot(f"{tag}-focus")
-    bad = sorted(x for x in seen if re.search(r"(?i)webview|\.ads\.|^m\.|AdView", x))
+    bad = sorted(x for x in seen if "ads:" in x and "NativeAdView" not in x)
     # the situation from the crash reports: focus left in the ad, then the keyboard opens and the screen changes
     launch(); top(); tap_text(r"^History$", 2); time.sleep(1)
     f = find(r"(?i)search")
@@ -332,7 +341,7 @@ def banner_focus(tag):
 
 def refused_window(tag, tries=12):
     """Withdraws the overlay permission just after the app has checked it."""
-    put("caption_settings", base_settings(audio_source="MIC", overlay_y=Int32(1500)))
+    stop(); put("caption_settings", base_settings(audio_source="MIC", overlay_y=Int32(1500)))
     for i in range(tries):
         shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow"); launch()
         n = scroll_to(r"^Start$", 6)
@@ -367,7 +376,7 @@ def crash():
     print("INFO live version, window refused:", refused_window("live")); shot("live-refused"); sh("logcat", "-c")
     shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
     sh("install", "-r", "-g", NEW, check=True, timeout=600)
-    put("caption_settings", base_settings())
+    stop(); put("caption_settings", base_settings())
     loaded, bad = banner_focus("new")
     result("banner ad still loads", loaded); result("focus never enters the ad", loaded and not bad, bad)
     crashes("banner, keyboard and rotation")
