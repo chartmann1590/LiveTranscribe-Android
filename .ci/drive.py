@@ -305,6 +305,88 @@ def play():
         print("\n".join("PLOG " + l[:330] for l in log.splitlines() if re.search(r"ActivityTaskManager: (START|Displayed)|PlayBilling|BillingClient|livecaptionn.*(died|kill)|am_crash|ProxyBilling|InAppBilling|FATAL", l))[-7000:])
         crashes(f"Play Store image, {name}")
 
+FOCUS = r"([\w.$]+)\{\w+ \S{9} .F\S* "
+def focused():
+    return re.findall(FOCUS, shell(f"dumpsys activity {PKG}/.MainActivity"))
+
+def banner_focus(tag):
+    """Walks keyboard focus through the home screen; returns ad views that ever took it."""
+    launch(); time.sleep(12); shot(f"{tag}-banner")
+    d = shell(f"dumpsys activity {PKG}/.MainActivity")
+    print("ADVIEWS", tag, sorted(set(re.findall(r"([\w.$]*(?:AdView|WebView)[\w.$]*)\{", d))))
+    loaded = "WebView" in d or "webview" in d.lower()
+    seen = set()
+    for i in range(70):
+        shell("input keyevent " + ("61" if i < 45 else "20"))
+        seen |= set(focused())
+    print("FOCUSED", tag, sorted(seen)); shot(f"{tag}-focus")
+    bad = sorted(x for x in seen if re.search(r"(?i)webview|\.ads\.|^m\.|AdView", x))
+    # the situation from the crash reports: focus left in the ad, then the keyboard opens and the screen changes
+    launch(); top(); tap_text(r"^History$", 2); time.sleep(1)
+    f = find(r"(?i)search")
+    if f is not None: tap(f); time.sleep(2)
+    shell("input keyevent 4"); shell("input keyevent 4"); time.sleep(1)
+    shell("settings put system accelerometer_rotation 0")
+    for r in (1, 0): shell(f"settings put system user_rotation {r}"); time.sleep(3)
+    return loaded, bad
+
+def refused_window(tag, tries=12):
+    """Withdraws the overlay permission just after the app has checked it."""
+    put("caption_settings", base_settings(audio_source="MIC", overlay_y=Int32(1500)))
+    for i in range(tries):
+        shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow"); launch()
+        n = scroll_to(r"^Start$", 6)
+        if n is None: shot(f"{tag}-nostart"); print(texts(dump())); return "no start button"
+        sh("logcat", "-c")
+        w = subprocess.Popen(["adb", "shell", f"logcat -v brief CaptionService:D '*:S' | while read l; do case \"$l\" in *'startFlow settings'*) cmd appops set {PKG} SYSTEM_ALERT_WINDOW deny; break;; esac; done"], stdout=subprocess.DEVNULL)
+        time.sleep(1.5); tap(n); time.sleep(6); w.kill()
+        log = sh("logcat", "-d", timeout=120)
+        if "BadTokenException" in log or "Caption window refused" in log:
+            k = "CRASHED" if "FATAL EXCEPTION" in log else "handled"
+            print("REFUSED", tag, i, [l[:200] for l in log.splitlines() if "BadToken" in l or "refused" in l][:4])
+            return k
+        print("REFUSED", tag, i, "window went up", overlay()); stop()
+    return "never hit"
+
+def model():
+    top(); n = scroll_to(r"^(Download|Retry) English model", 8)
+    if n is not None: tap(n)
+    for _ in range(40):
+        time.sleep(5)
+        if shell(f"ls /data/data/{PKG}/files/vosk/models/*/.installed 2>/dev/null").strip(): return True
+    return False
+
+def crash():
+    sh("root"); time.sleep(4); sh("wait-for-device")
+    shell("settings put global window_animation_scale 0; settings put global hide_error_dialogs 1")
+    sh("install", "-g", OLD, check=True, timeout=600)
+    shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow"); launch(); stop()
+    put("caption_settings", base_settings()); launch()
+    print("MODEL", model()); shot("live-home")
+    loaded, bad = banner_focus("live"); print("INFO live version: ad loaded", loaded, "ad views that took focus", bad)
+    print("INFO live version, window refused:", refused_window("live")); shot("live-refused"); sh("logcat", "-c")
+    shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    sh("install", "-r", "-g", NEW, check=True, timeout=600)
+    put("caption_settings", base_settings())
+    loaded, bad = banner_focus("new")
+    result("banner ad still loads", loaded); result("focus never enters the ad", loaded and not bad, bad)
+    crashes("banner, keyboard and rotation")
+    k = refused_window("new"); launch(); top(); t = texts(dump()); shot("new-refused")
+    result("refused caption window doesn't crash", k == "handled", k)
+    result("and says why", any(re.search("blocked the caption window|Overlay permission is required", x) for x in t), t[:14])
+    crashes("refused window"); shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    n = scroll_to(r"^Start$", 6); tap(n) if n is not None else None; time.sleep(8); shot("new-allowed-again")
+    result("captions start again once allowed", overlay() is not None, overlay()); stop()
+    bad = 0
+    for i in range(12):
+        shell(f"pm clear {PKG}"); shell(f"am start -n {PKG}/.MainActivity"); time.sleep(4)
+        if i == 11: result("clean first starts", find(r"^Get started$") is not None, texts(dump())[:6])
+    crashes("12 clean first starts")
+    shell(f"pm uninstall {PKG}")
+    sh("install", "-g", "out/debug.apk", check=True, timeout=600); sh("install", "-g", "out/debugtest.apk", check=True, timeout=300)
+    o = shell(f"am instrument -w -e class {PKG}.OverlayRefusedTest,{PKG}.ProLockPathsTest,{PKG}.MainScreenSmokeTest {PKG}.test/androidx.test.runner.AndroidJUnitRunner", timeout=600)
+    print(o[-3000:]); result("on-device tests", "OK (" in o, o.strip()[-200:])
+
 try:
     sh("logcat", "-G", "8M"); sh("logcat", "-c"); globals()[MODE]()
 except Exception as e:

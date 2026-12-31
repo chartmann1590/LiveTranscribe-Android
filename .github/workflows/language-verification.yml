@@ -35,7 +35,7 @@ jobs:
           ADMOB_NATIVE_ID_RELEASE: ${{ secrets.ADMOB_NATIVE_ID_RELEASE }}
         run: |
           chmod +x gradlew
-          git worktree add ../old 3d4c1026456ebaef96f0f80ac03a4c6fe6aab305
+          git worktree add ../old 79b7f5606ec101623303c966a169b0954f217769
           chmod +x ../old/gradlew
           for d in . ../old; do
             printf '%s' "$GOOGLE_SERVICES_JSON" > $d/app/google-services.json
@@ -66,18 +66,19 @@ jobs:
           ANDROID_VERSION_CODE: ${{ steps.v.outputs.code }}
           ANDROID_VERSION_NAME: ${{ steps.v.outputs.name }}
         run: |
-          ./gradlew :app:assemblePlaystoreRelease :app:bundlePlaystoreRelease :speechplayer:assembleDebug
+          ./gradlew :app:assemblePlaystoreRelease :app:bundlePlaystoreRelease :speechplayer:assembleDebug :app:assemblePlaystoreDebug :app:assemblePlaystoreDebugAndroidTest
           python3 .ci/r8stats.py app/build/outputs/mapping/playstoreRelease/mapping.txt
           ls -l app/build/outputs/apk/playstore/release app/build/outputs/bundle/playstoreRelease
       - name: Build of the version that is live today
         env:
-          ANDROID_VERSION_CODE: '263341314'
-          ANDROID_VERSION_NAME: 1.0.20261130.1314
+          ANDROID_VERSION_CODE: '263642234'
+          ANDROID_VERSION_NAME: 1.0.20261230.2234
         run: cd ../old && ./gradlew :app:assemblePlaystoreRelease -x uploadCrashlyticsMappingFilePlaystoreRelease || ./gradlew :app:assemblePlaystoreRelease
       - run: |
           mkdir -p out && cp app/build/outputs/apk/playstore/release/*.apk out/new.apk
           cp ../old/app/build/outputs/apk/playstore/release/*.apk out/old.apk
-          cp speechplayer/build/outputs/apk/debug/*.apk out/player.apk; ls -l out
+          cp speechplayer/build/outputs/apk/debug/*.apk out/player.apk
+          cp app/build/outputs/apk/playstore/debug/*.apk out/debug.apk; cp app/build/outputs/apk/androidTest/playstore/debug/*.apk out/debugtest.apk; ls -l out
       - uses: actions/upload-artifact@v4
         with: { name: test-apks, path: out, retention-days: 1 }
   device:
@@ -88,7 +89,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 34, target: google_apis_playstore, mode: play }
+          - { api: 30, target: google_apis, mode: crash }
+          - { api: 34, target: google_apis, mode: crash }
+          - { api: 30, target: google_apis, mode: full }
+          - { api: 36, target: google_apis, mode: full }
           - { api: 36, target: google_apis_playstore, mode: play }
     steps:
       - uses: actions/checkout@v4
