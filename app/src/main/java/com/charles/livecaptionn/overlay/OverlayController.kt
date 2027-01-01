@@ -28,6 +28,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/**
+ * Returns true when a failure during WindowManager.addView() is a
+ * recoverable overlay denial (Crashlytics issue #293: "permission
+ * denied for window type 2038") rather than a programming error.
+ *
+ * [isBadToken] is whether the caught throwable is a
+ * WindowManager.BadTokenException; [windowType] is the type of the
+ * LayoutParams that was being attached. Only a BadTokenException on
+ * TYPE_APPLICATION_OVERLAY (2038) is treated as a denial: the system
+ * refusing an overlay window (permission revoked, OEM restriction) is
+ * a user-facing condition the service can report, while any other
+ * failure indicates a real bug and must be rethrown.
+ */
+fun isOverlayWindowDenial(
+    isBadToken: Boolean,
+    windowType: Int?
+): Boolean =
+    isBadToken && windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
 class OverlayController(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -35,7 +54,8 @@ class OverlayController(
     private val onPauseResume: () -> Unit,
     private val onClose: () -> Unit,
     private val onToggleMinimize: () -> Unit,
-    private val uiStrings: () -> UiStrings = { UiStrings.EMPTY }
+    private val uiStrings: () -> UiStrings = { UiStrings.EMPTY },
+    private val onOverlayAttachFailed: (Throwable) -> Unit = {}
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = context.resources.displayMetrics.density
@@ -330,7 +350,14 @@ class OverlayController(
         } catch (t: Throwable) {
             root = null
             params = null
-            throw t
+            // Only treat an overlay-window denial as a recoverable
+            // condition. Any other BadTokenException (or other
+            // Throwable) is a real bug and must not be swallowed.
+            if (isOverlayWindowDenial(t is WindowManager.BadTokenException, p?.type)) {
+                onOverlayAttachFailed(t)
+            } else {
+                throw t
+            }
         }
     }
 
