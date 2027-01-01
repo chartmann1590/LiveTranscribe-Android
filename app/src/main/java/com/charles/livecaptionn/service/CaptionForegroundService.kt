@@ -587,7 +587,22 @@ class CaptionForegroundService : Service() {
                 onPauseResume = { togglePause() },
                 onClose = { stopFlow() },
                 onToggleMinimize = { toggleMinimized() },
-                uiStrings = { app.container.uiLocalization.latestStrings() }
+                uiStrings = { app.container.uiLocalization.latestStrings() },
+                onOverlayAttachFailed = { error ->
+                    // The system refused to attach the overlay window
+                    // (e.g. "Display over other apps" permission was
+                    // revoked while running). Surface the error and
+                    // stop the flow instead of crashing.
+                    Log.w(
+                        "CaptionForegroundService",
+                        "Overlay attach denied; stopping flow",
+                        error
+                    )
+                    // Null out the controller so a failed show() cannot
+                    // be resurrected by a later showOverlay() call.
+                    overlayController = null
+                    failAndStop(CaptionErrors.OVERLAY_PERMISSION_REQUIRED)
+                }
             ).apply {
                 show(
                     settings.overlayX,
